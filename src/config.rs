@@ -47,7 +47,7 @@ pub struct Settings {
     pub ui_lang: String,
     /// Fan tab (fan.rs): the /dev/icc_fan target temperature.
     pub fan_on: bool,
-    /// 50..80, or FAN_STOCK.
+    /// FAN_MIN..=FAN_STOCK.
     pub fan_target: u8,
     /// "games" (only while a game runs) or "always".
     pub fan_scope: String,
@@ -64,12 +64,13 @@ pub const UI_SCHEMES: &[&str] = &["abyss", "ember", "moss", "cobalt", "dusk", "r
 pub const FAN_SCOPES: &[&str] = &["games", "always"];
 /// The console's own fan target ("Default").
 pub const FAN_STOCK: u8 = 91;
-/// A fan target: 50..80 or FAN_STOCK.
+//  Minimum fan target
+pub const FAN_MIN: u8 = 50;
+/// A fan target: FAN_MIN..=FAN_STOCK.
 pub fn fan_value(v: &str) -> Result<u8, String> {
     match num(v)? {
-        n @ 50..=80 => Ok(n as u8),
-        n if n == FAN_STOCK as u64 => Ok(FAN_STOCK),
-        n => Err(format!("{n} not in 50..80 or {FAN_STOCK}")),
+        n @ FAN_MIN..=FAN_STOCK => Ok(n as u8),
+        n => Err(format!("{n} not in {FAN_MIN}..={FAN_STOCK}")),
     }
 }
 /// The LANGS table in ui.html.
@@ -167,7 +168,7 @@ const HELP: &[(&str, &str)] = &[
     ("ui_sidebar_collapsed", "true = the web UI sidebar shows icons only"),
     ("ui_lang", "web UI language: \"\" = the browser's, or en, ru, zh, de, es, fr, ja, pt, it, ko, ar"),
     ("fan_on", "true = Kraken Mount sets the fan target temperature (/dev/icc_fan; the console's own controller stays on)"),
-    ("fan_target", "fan target in degrees C: 50..80 (lower = cooler and louder), or 91 = the console's default"),
+    ("fan_target", "fan target in degrees C: 50..90 (lower = cooler and louder), or 91 = the console's default"),
     ("fan_scope", "\"games\" = only while a game runs, \"always\" = also in the menu"),
     ("fan_reapply", "true = write the target again every 15 s when the console changed it (it does on app launch and resume)"),
     ("fan_restore_exit", "true = with fan_scope \"games\", write the default back when the game exits"),
