@@ -9,6 +9,9 @@ pub struct Settings {
     pub scan_paths: Vec<String>,
     /// Absolute paths whose sources (the path itself or anything under it) the scan skips.
     pub exclude: Vec<String>,
+    /// Absolute paths taken back from `exclude`: the most specific entry of the two lists that covers
+    /// a path decides, `exclude` on a tie (scan::excluded).
+    pub include: Vec<String>,
     pub inject_ampr: bool,
     /// Installed games run through ampr-emu-ng: a debug FPKG install from its app.pkg (pkg mode),
     /// a retail one with /data/krakenmount/ampr/* in its fakelib. Per title: `ng_installed`.
@@ -32,6 +35,8 @@ pub struct Settings {
     pub scan_interval_secs: u64,
     /// A source changed less than this many seconds ago is still being copied (0 = off).
     pub stability_wait_secs: u64,
+    /// SMP scan_depth: folders below a scan root the scan looks into (1 = the root's entries only).
+    pub scan_depth: u8,
     pub low_space_gb: u64,
     /// SMP auto_remove_missing_games: unregister a title whose source is gone this long.
     pub auto_remove_missing: bool,
@@ -40,6 +45,8 @@ pub struct Settings {
     /// Write /data/krakenmount/kraken.log (the payload's stdout always gets the lines).
     pub log: bool,
     pub debug: bool,
+    /// Who reaches the web UI: "all" or "loopback" (web.rs; read at start).
+    pub web_ui: String,
     pub ui_theme: String,
     pub ui_scheme: String,
     pub ui_sidebar_collapsed: bool,
@@ -57,11 +64,14 @@ pub struct Settings {
     pub fan_per_game: bool,
     /// "PPSA01325=75": title id = target, as fan_target.
     pub fan_games: Vec<String>,
+    /// SMP image_sector: "Game.exfat:4096", image file name (any case) : LVD sector size.
+    pub image_sector: Vec<String>,
 }
 
 pub const UI_THEMES: &[&str] = &["dark", "light"];
 pub const UI_SCHEMES: &[&str] = &["abyss", "ember", "moss", "cobalt", "dusk", "rose", "sand", "volt", "mono"];
 pub const FAN_SCOPES: &[&str] = &["games", "always"];
+pub const WEB_UIS: &[&str] = &["all", "loopback"];
 /// The console's own fan target ("Default").
 pub const FAN_STOCK: u8 = 91;
 //  Minimum fan target
@@ -105,6 +115,7 @@ impl Default for Settings {
         Settings {
             scan_paths: Vec::new(),
             exclude: Vec::new(),
+            include: Vec::new(),
             inject_ampr: true,
             ampr_installed: false,
             ampr_installed_on: Vec::new(),
@@ -118,12 +129,14 @@ impl Default for Settings {
             backports: true,
             scan_interval_secs: 10,
             stability_wait_secs: 10,
+            scan_depth: 2,
             low_space_gb: 20,
             auto_remove_missing: true,
             auto_remove_delay_secs: 300,
             notify: true,
             log: true,
             debug: false,
+            web_ui: "all".into(),
             ui_theme: "dark".into(),
             ui_scheme: "abyss".into(),
             ui_sidebar_collapsed: false,
@@ -136,6 +149,7 @@ impl Default for Settings {
             fan_restore_stop: true,
             fan_per_game: false,
             fan_games: Vec::new(),
+            image_sector: Vec::new(),
         }
     }
 }
@@ -144,6 +158,7 @@ impl Default for Settings {
 const HELP: &[(&str, &str)] = &[
     ("scanpath", "replaces the default scan roots (/data/homebrew, /data/etaHEN/games, <drive>/homebrew, ...)"),
     ("exclude", "absolute paths the scan skips: a source at one of them or under it is not listed or registered (a registered title stays registered)"),
+    ("include", "absolute paths the scan sees again under an exclude entry: the most specific entry of exclude and include that covers a source decides, exclude on a tie"),
     ("inject_ampr", "true = copy /data/krakenmount/ampr/* on top of a folder game's fakelib (pkg games always get it; a change only refreshes fakelib/)"),
     ("ampr_installed", "true = installed games run through ampr-emu-ng: a debug FPKG install starts from its app.pkg (pkg mode, rebuilds the cache), a retail one gets /data/krakenmount/ampr/* in its fakelib"),
     ("ampr_installed_on", "title ids of installed games that run through ampr-emu-ng whatever ampr_installed says"),
@@ -157,12 +172,14 @@ const HELP: &[(&str, &str)] = &[
     ("backports", "true = apply backports/<TID>* from the game's scan root, then the other roots, then /data/homebrew"),
     ("scan_interval_seconds", "scan loop period, 1..3600"),
     ("stability_wait_seconds", "skip a source changed less than this many seconds ago (still being copied), 0..3600, 0 = off"),
+    ("scan_depth", "levels below each scan root the scan looks into, 1..5 (SMP scan_depth: 1 = the root's entries, 2 = also those of its subfolders; a drive root such as /mnt/usb0 goes one level less)"),
     ("low_space_gb", "warn when /data free space is below this"),
     ("auto_remove_missing", "true = remove a title from the home screen when its source is missing for auto_remove_delay_seconds (the cache stays; not while a game runs, not with DLC in /user/addcont/<TID>)"),
     ("auto_remove_delay_seconds", "how long a source must stay missing before auto_remove_missing removes its title, 1..86400"),
     ("notify", "true = system toasts"),
     ("log", "true = write /data/krakenmount/kraken.log (starts over past 1 MiB)"),
     ("debug", "true = klog capture to /data/krakenmount/klog.txt and the /file/data/... route"),
+    ("web_ui", "who reaches the web UI on port 8097: \"all\" = every host, \"loopback\" = only this console's browser (127.0.0.1); read at start. Switching to loopback from a remote browser locks it out: switch back in the console's browser"),
     ("ui_theme", "web UI theme: \"dark\" or \"light\""),
     ("ui_scheme", "web UI color scheme: \"abyss\", \"ember\", \"moss\", \"cobalt\", \"dusk\", \"rose\", \"sand\", \"volt\" or \"mono\""),
     ("ui_sidebar_collapsed", "true = the web UI sidebar shows icons only"),
@@ -175,6 +192,7 @@ const HELP: &[(&str, &str)] = &[
     ("fan_restore_stop", "true = write the default back when Kraken Mount stops"),
     ("fan_per_game", "true = use the fan_games targets"),
     ("fan_games", "per-game fan targets: \"PPSA01325=75\" (title id = target, as fan_target)"),
+    ("image_sector", "per-image LVD sector size: \"Game.exfat:4096\" (image file name, any case : a power of two 512..1048576); used at its next mount"),
 ];
 
 fn flag(v: &str) -> Result<bool, String> {
@@ -200,7 +218,7 @@ fn num(v: &str) -> Result<u64, String> {
 /// Applies one key=value. Unknown keys are an error too.
 fn set(s: &mut Settings, key: &str, v: &str) -> Result<(), String> {
     match key {
-        "scanpath" if v.starts_with('/') => {
+        "scanpath" if v.starts_with('/') && !v.chars().any(char::is_control) => {
             // A repeated root would list every game in it again as its own duplicate.
             let v = v.trim_end_matches('/');
             let v = if v.is_empty() { "/" } else { v };
@@ -208,15 +226,16 @@ fn set(s: &mut Settings, key: &str, v: &str) -> Result<(), String> {
                 s.scan_paths.push(v.to_string());
             }
         }
-        "scanpath" => return Err(format!("expected an absolute path, got {v:?}")),
-        "exclude" if v.starts_with('/') && !v.chars().any(char::is_control) => {
+        "scanpath" => return Err(format!("expected an absolute path without control characters, got {v:?}")),
+        "exclude" | "include" if v.starts_with('/') && !v.chars().any(char::is_control) => {
             let v = v.trim_end_matches('/');
             let v = if v.is_empty() { "/" } else { v };
-            if !s.exclude.iter().any(|p| p == v) {
-                s.exclude.push(v.to_string());
+            let list = if key == "exclude" { &mut s.exclude } else { &mut s.include };
+            if !list.iter().any(|p| p == v) {
+                list.push(v.to_string());
             }
         }
-        "exclude" => return Err(format!("expected an absolute path without control characters, got {v:?}")),
+        "exclude" | "include" => return Err(format!("expected an absolute path without control characters, got {v:?}")),
         "inject_ampr" => s.inject_ampr = flag(v)?,
         "ampr_installed" => s.ampr_installed = flag(v)?,
         "install_delete_source" => s.install_delete_source = flag(v)?,
@@ -258,6 +277,10 @@ fn set(s: &mut Settings, key: &str, v: &str) -> Result<(), String> {
             n @ 0..=3600 => s.stability_wait_secs = n,
             n => return Err(format!("{n} not in 0..3600")),
         },
+        "scan_depth" => match num(v)? {
+            n @ 1..=5 => s.scan_depth = n as u8,
+            n => return Err(format!("{n} not in 1..5")),
+        },
         "low_space_gb" => s.low_space_gb = num(v)?,
         "auto_remove_missing" => s.auto_remove_missing = flag(v)?,
         "auto_remove_delay_seconds" => match num(v)? {
@@ -267,6 +290,7 @@ fn set(s: &mut Settings, key: &str, v: &str) -> Result<(), String> {
         "notify" => s.notify = flag(v)?,
         "log" => s.log = flag(v)?,
         "debug" => s.debug = flag(v)?,
+        "web_ui" => s.web_ui = one_of(v, WEB_UIS)?,
         "ui_theme" => s.ui_theme = one_of(v, UI_THEMES)?,
         "ui_scheme" => s.ui_scheme = one_of(v, UI_SCHEMES)?,
         "ui_sidebar_collapsed" => s.ui_sidebar_collapsed = flag(v)?,
@@ -290,6 +314,22 @@ fn set(s: &mut Settings, key: &str, v: &str) -> Result<(), String> {
             match s.fan_games.iter_mut().find(|g| g.split_once('=').is_some_and(|(x, _)| x == tid)) {
                 Some(g) => *g = item,
                 None => s.fan_games.push(item),
+            }
+        }
+        "image_sector" => {
+            let (name, n) = v.rsplit_once(':').ok_or_else(|| format!("expected FILE:sector, got {v:?}"))?;
+            let name = name.trim();
+            if name.is_empty() || name.contains('/') || name.chars().any(char::is_control) {
+                return Err(format!("expected an image file name, got {name:?}"));
+            }
+            let n: u32 = n.trim().parse().map_err(|_| format!("expected a number, got {:?}", n.trim()))?;
+            if !(512..=1 << 20).contains(&n) || !n.is_power_of_two() {
+                return Err(format!("expected a power of two 512..1048576, got {n}"));
+            }
+            let item = format!("{name}:{n}");
+            match s.image_sector.iter_mut().find(|r| r.rsplit_once(':').is_some_and(|(x, _)| x.eq_ignore_ascii_case(name))) {
+                Some(r) => *r = item,
+                None => s.image_sector.push(item),
             }
         }
         _ => return Err("unknown key".into()),
@@ -375,7 +415,7 @@ fn toml_value(v: &str) -> Result<Vec<String>, String> {
 }
 
 fn toml_quote(v: &str) -> String {
-    format!("\"{}\"", v.replace('\\', "\\\\").replace('"', "\\\""))
+    format!("\"{}\"", v.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n").replace('\t', "\\t"))
 }
 
 /// Config text of the last parse; warnings are logged only when the text changed, since
@@ -427,8 +467,12 @@ fn parse(text: &str) -> Settings {
                 s.ampr_off.clear();
             } else if k == "exclude" {
                 s.exclude.clear();
+            } else if k == "include" {
+                s.include.clear();
             } else if k == "fan_games" {
                 s.fan_games.clear();
+            } else if k == "image_sector" {
+                s.image_sector.clear();
             } else if vals.len() != 1 {
                 return Err("expected one value, not an array".into());
             } else {
@@ -461,9 +505,10 @@ fn render(s: &Settings) -> String {
                 let items: Vec<String> = s.scan_paths.iter().map(|p| toml_quote(p)).collect();
                 out += &format!("scanpath = [{}]\n", items.join(", "));
             }
-            "exclude" => {
-                let items: Vec<String> = s.exclude.iter().map(|p| toml_quote(p)).collect();
-                out += &format!("exclude = [{}]\n", items.join(", "));
+            "exclude" | "include" => {
+                let list = if k == "exclude" { &s.exclude } else { &s.include };
+                let items: Vec<String> = list.iter().map(|p| toml_quote(p)).collect();
+                out += &format!("{k} = [{}]\n", items.join(", "));
             }
             "inject_ampr" => out += &format!("{k} = {}\n", s.inject_ampr),
             "ampr_installed" => out += &format!("{k} = {}\n", s.ampr_installed),
@@ -490,11 +535,13 @@ fn render(s: &Settings) -> String {
             "backports" => out += &format!("{k} = {}\n", s.backports),
             "scan_interval_seconds" => out += &format!("{k} = {}\n", s.scan_interval_secs),
             "stability_wait_seconds" => out += &format!("{k} = {}\n", s.stability_wait_secs),
+            "scan_depth" => out += &format!("{k} = {}\n", s.scan_depth),
             "low_space_gb" => out += &format!("{k} = {}\n", s.low_space_gb),
             "auto_remove_missing" => out += &format!("{k} = {}\n", s.auto_remove_missing),
             "auto_remove_delay_seconds" => out += &format!("{k} = {}\n", s.auto_remove_delay_secs),
             "notify" => out += &format!("{k} = {}\n", s.notify),
             "log" => out += &format!("{k} = {}\n", s.log),
+            "web_ui" => out += &format!("{k} = {}\n", toml_quote(&s.web_ui)),
             "ui_theme" => out += &format!("{k} = {}\n", toml_quote(&s.ui_theme)),
             "ui_scheme" => out += &format!("{k} = {}\n", toml_quote(&s.ui_scheme)),
             "ui_sidebar_collapsed" => out += &format!("{k} = {}\n", s.ui_sidebar_collapsed),
@@ -509,6 +556,10 @@ fn render(s: &Settings) -> String {
             "fan_games" => {
                 let items: Vec<String> = s.fan_games.iter().map(|t| toml_quote(t)).collect();
                 out += &format!("fan_games = [{}]\n", items.join(", "));
+            }
+            "image_sector" => {
+                let items: Vec<String> = s.image_sector.iter().map(|t| toml_quote(t)).collect();
+                out += &format!("image_sector = [{}]\n", items.join(", "));
             }
             _ => out += &format!("{k} = {}\n", s.debug),
         }
@@ -551,6 +602,7 @@ pub fn ui_only_change(a: &Settings, b: &Settings) -> bool {
     b.fan_restore_stop = a.fan_restore_stop;
     b.fan_per_game = a.fan_per_game;
     b.fan_games.clone_from(&a.fan_games);
+    b.web_ui.clone_from(&a.web_ui);
     b.ui_theme.clone_from(&a.ui_theme);
     b.ui_scheme.clone_from(&a.ui_scheme);
     b.ui_sidebar_collapsed = a.ui_sidebar_collapsed;
@@ -573,6 +625,7 @@ pub fn to_json(s: &Settings) -> Value {
     json!({
         "scanpath": s.scan_paths,
         "exclude": s.exclude,
+        "include": s.include,
         "inject_ampr": s.inject_ampr,
         "ampr_installed": s.ampr_installed,
         "ampr_installed_on": s.ampr_installed_on,
@@ -586,12 +639,14 @@ pub fn to_json(s: &Settings) -> Value {
         "backports": s.backports,
         "scan_interval_seconds": s.scan_interval_secs,
         "stability_wait_seconds": s.stability_wait_secs,
+        "scan_depth": s.scan_depth,
         "low_space_gb": s.low_space_gb,
         "auto_remove_missing": s.auto_remove_missing,
         "auto_remove_delay_seconds": s.auto_remove_delay_secs,
         "notify": s.notify,
         "log": s.log,
         "debug": s.debug,
+        "web_ui": s.web_ui,
         "ui_theme": s.ui_theme,
         "ui_scheme": s.ui_scheme,
         "ui_sidebar_collapsed": s.ui_sidebar_collapsed,
@@ -604,6 +659,7 @@ pub fn to_json(s: &Settings) -> Value {
         "fan_restore_stop": s.fan_restore_stop,
         "fan_per_game": s.fan_per_game,
         "fan_games": s.fan_games,
+        "image_sector": s.image_sector,
     })
 }
 
@@ -613,8 +669,8 @@ pub fn from_json(v: &Value) -> Result<Settings, String> {
     let mut s = Settings::default();
     for (k, val) in obj {
         let vals: Vec<&Value> = match (k.as_str(), val) {
-            ("scanpath" | "exclude" | "playgo_off" | "overlay_off" | "ampr_installed_on" | "ampr_installed_off" | "ampr_off" | "fan_games", Value::Array(a)) => a.iter().collect(),
-            ("scanpath" | "exclude" | "playgo_off" | "overlay_off" | "ampr_installed_on" | "ampr_installed_off" | "ampr_off" | "fan_games", _) => return Err(format!("{k}: expected an array of strings")),
+            ("scanpath" | "exclude" | "include" | "playgo_off" | "overlay_off" | "ampr_installed_on" | "ampr_installed_off" | "ampr_off" | "fan_games" | "image_sector", Value::Array(a)) => a.iter().collect(),
+            ("scanpath" | "exclude" | "include" | "playgo_off" | "overlay_off" | "ampr_installed_on" | "ampr_installed_off" | "ampr_off" | "fan_games" | "image_sector", _) => return Err(format!("{k}: expected an array of strings")),
             _ => vec![val],
         };
         for x in vals {

@@ -1,9 +1,5 @@
-//! Registers a mounted game on the home screen. Port of ShadowMountPlus mount_and_install
-//! (src/sm_install.c): stage sce_sys and appmeta, copy trophy metadata, nullfs-mount the game at
-//! /system_ex/app/<TID>, then call sceAppInstUtilAppInstallTitleDir.
-//!
-//! SMP also writes /user/app/<TID>/mount.lnk, but only for its own remount/cleanup tracking;
-//! nothing here reads it, so it is skipped.
+//! Registers a mounted game on the home screen. Port of ShadowMountPlus mount_and_install (sm_install.c).
+//! SMP's mount.lnk is skipped: only its own cleanup reads it.
 
 use crate::sys::nmount;
 use std::collections::HashSet;
@@ -13,9 +9,9 @@ use std::io::{self, ErrorKind};
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::ptr;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock};
-use std::time::SystemTime;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, Instant, SystemTime};
 
 const APP_BASE: &str = "/user/app";
 const SYSTEM_EX_APP: &str = "/system_ex/app";
@@ -44,33 +40,49 @@ fn patch_param_json(buf: &mut Vec<u8>) -> bool {
     true
 }
 
-/// One staged file: overwritten when present, then 0666, since a 0600 file from a game folder
-/// would stay unreadable for the trophy and save services.
-/// A file named param.json gets patch_param_json (only these staged copies, never the game's).
+/// One staged file: overwritten, then 0666 (a 0600 game file would be unreadable for trophy/save services).
+/// param.json copies get patch_param_json.
 fn copy_file(title_id: &str, src: &Path, dst: &Path) -> io::Result<()> {
+    // Written beside dst and renamed, so a cut-off copy is never taken for a staged file.
+    let mut name = dst.file_name().unwrap_or_default().to_os_string();
+    name.push(".krkn-tmp");
+    let tmp = dst.with_file_name(name);
+    let r = copy_file_to(title_id, src, &tmp, dst).and_then(|()| fs::rename(&tmp, dst));
+    if r.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    r
+}
+
+fn copy_file_to(title_id: &str, src: &Path, tmp: &Path, dst: &Path) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
-    if src.file_name().is_some_and(|n| n == "param.json") {
+    if src.file_name().is_some_and(|n| n.eq_ignore_ascii_case("param.json")) {
         let mut buf = crate::scan::read_capped(src, 1 << 20)?;
         let patched = patch_param_json(&mut buf);
-        fs::write(dst, &buf)?;
+        fs::write(tmp, &buf)?;
         if patched {
             log!("{title_id}: param.json patched: {}", dst.display());
         }
     } else {
-        // 1 MiB at a time: on FreeBSD std's fs::copy is a read/write loop with an 8 KiB buffer,
-        // and staging sce_sys and appmeta (pic*.png/pic*.dds, ~80 MB) took 16-24 s per game.
-        // io::copy reads straight into a BufReader's own buffer.
-        io::copy(&mut io::BufReader::with_capacity(1 << 20, fs::File::open(src)?), &mut fs::File::create(dst)?)?;
+        // 1 MiB chunks: fs::copy on FreeBSD uses an 8 KiB loop, ~80 MB of pic*.png/dds took 16-24 s per game.
+        io::copy(&mut io::BufReader::with_capacity(1 << 20, fs::File::open(src)?), &mut fs::File::create(tmp)?)?;
     }
-    fs::set_permissions(dst, fs::Permissions::from_mode(0o666))
+    fs::set_permissions(tmp, fs::Permissions::from_mode(0o666))
 }
 
-/// Recursive copy, like SMP copy_dir: existing files are overwritten.
+/// Recursive copy (SMP copy_sce_sys_dir): names lowercased, existing files overwritten. Of two
+/// names that differ only in case, the lowercase one wins (the scan's exact lookup reads it).
 fn copy_dir(title_id: &str, src: &Path, dst: &Path) -> io::Result<()> {
     fs::create_dir_all(dst)?;
-    for e in fs::read_dir(src)? {
-        let e = e?;
-        let (s, d) = (e.path(), dst.join(e.file_name()));
+    let entries = fs::read_dir(src)?.collect::<io::Result<Vec<_>>>()?;
+    // From the listing, not exists(): on a case-insensitive source (exFAT) ICON0.PNG answers for icon0.png.
+    let names: HashSet<_> = entries.iter().map(|e| e.file_name()).collect();
+    for e in entries {
+        let lower = e.file_name().to_ascii_lowercase();
+        if lower != e.file_name() && names.contains(&lower) {
+            continue;
+        }
+        let (s, d) = (e.path(), dst.join(lower));
         if e.file_type()?.is_dir() {
             copy_dir(title_id, &s, &d)?;
         } else {
@@ -89,32 +101,34 @@ fn is_appmeta_file(name: &str) -> bool {
         || n.ends_with(".at9")
 }
 
-/// Top-level param.json, param.sfo, *.png, *.dds, *.at9 from sce_sys into /user/appmeta/<TID>.
+/// Top-level param.json, param.sfo, *.png, *.dds, *.at9 from sce_sys into /user/appmeta/<TID>,
+/// names lowercased (SMP copy_sce_sys_to_appmeta).
 fn copy_appmeta(title_id: &str, src_sce_sys: &Path, dst: &Path) -> io::Result<()> {
     fs::create_dir_all(dst)?;
-    for e in fs::read_dir(src_sce_sys)? {
-        let e = e?;
+    let entries = fs::read_dir(src_sce_sys)?.collect::<io::Result<Vec<_>>>()?;
+    let names: HashSet<_> = entries.iter().map(|e| e.file_name()).collect();
+    for e in entries {
         let name = e.file_name();
         let Some(name_str) = name.to_str() else { continue };
-        if !is_appmeta_file(name_str) || !e.file_type()?.is_file() {
+        let lower = name.to_ascii_lowercase();
+        // Of two names that differ only in case, the lowercase one wins (as copy_dir).
+        if !is_appmeta_file(name_str) || !e.file_type()?.is_file() || (lower != name && names.contains(&lower)) {
             continue;
         }
-        copy_file(title_id, &e.path(), &dst.join(&name))?;
+        copy_file(title_id, &e.path(), &dst.join(lower))?;
     }
     Ok(())
 }
 
-/// SMP update_trophy_metadata: copy npbind.dat files and param.json to
-/// /system_data/priv/appmeta/<TID> when present in the source and absent at the destination.
-/// One already there is not overwritten, but gets +0444 when a read bit is missing, so the
-/// trophy service (another uid) can read it.
+/// SMP update_trophy_metadata: copy npbind.dat and param.json to /system_data/priv/appmeta/<TID> if absent;
+/// an existing one is kept but gets +0444 so the trophy service (other uid) can read it.
 fn update_trophy_metadata(title_id: &str, src_sce_sys: &Path) -> io::Result<()> {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     let base = Path::new(TROPHY_BASE).join(title_id);
     fs::create_dir_all(base.join("trophy2"))?;
     fs::create_dir_all(base.join("uds"))?;
     for rel in ["trophy2/npbind.dat", "uds/npbind.dat", "param.json"] {
-        let (s, d) = (src_sce_sys.join(rel), base.join(rel));
+        let (s, d) = (crate::scan::ci_path(src_sce_sys, rel), base.join(rel));
         if !s.exists() {
             continue;
         }
@@ -130,9 +144,8 @@ fn update_trophy_metadata(title_id: &str, src_sce_sys: &Path) -> io::Result<()> 
     Ok(())
 }
 
-/// True when `a` and `b` are the same directory by inode. A nullfs root passes its lower
-/// directory's inode through but reports its own device (FreeBSD null_getattr), so dev is
-/// not compared. ponytail: an inode reused for a new cache dir would look current.
+/// True when `a` and `b` are the same directory by inode (nullfs reports its own dev, FreeBSD null_getattr).
+/// ponytail: an inode reused for a new cache dir would look current.
 fn same_inode(a: &str, b: &str) -> bool {
     use std::os::unix::fs::MetadataExt;
     match (fs::metadata(a), fs::metadata(b)) {
@@ -142,13 +155,15 @@ fn same_inode(a: &str, b: &str) -> bool {
 }
 
 /// The top mount at a path, from statfs.
-struct Mnt {
-    fstype: String,
+pub(crate) struct Mnt {
+    pub(crate) fstype: String,
     /// f_mntfromname, "<above>:" (unionfs upper dir) stripped.
-    from: String,
+    pub(crate) from: String,
     flags: u64,
     /// f_mntfromname filled its buffer (88 bytes on the FreeBSD 11 layout), so `from` may be cut.
     cut: bool,
+    /// SMP sm_usb_filesystem_id: the 8-byte fsid as one u64.
+    pub(crate) fsid: u64,
 }
 
 impl Mnt {
@@ -158,35 +173,158 @@ impl Mnt {
     }
 }
 
-/// The top mount exactly at `dst`, or None when `dst` is not a mount point.
-fn mount_source(dst: &str) -> io::Result<Option<Mnt>> {
-    let c = CString::new(dst).map_err(|_| err(format!("NUL in {dst}")))?;
+/// (mount point, layer) of one statfs entry.
+/// Bounded reads (`c_field`): a name that fills its field has no NUL.
+pub(crate) fn mnt_of(st: &libc::statfs) -> (String, Mnt) {
+    let c = crate::launch::c_field;
+    let cut = st.f_mntfromname.iter().position(|&b| b == 0).is_none_or(|n| n + 1 >= st.f_mntfromname.len());
+    let from = c(&st.f_mntfromname);
+    let from = from.strip_prefix("<above>:").unwrap_or(&from).to_string();
+    let fsid = unsafe { std::mem::transmute::<libc::fsid_t, u64>(st.f_fsid) };
+    (c(&st.f_mntonname), Mnt { fstype: c(&st.f_fstypename), from, flags: st.f_flags as u64, cut, fsid })
+}
+
+/// statfs of `path`: the mount holding it, as (mount point, layer).
+fn statfs_of(path: &str) -> io::Result<(String, Mnt)> {
+    let c = CString::new(path).map_err(|_| err(format!("NUL in {path}")))?;
     let mut st: libc::statfs = unsafe { std::mem::zeroed() };
     if unsafe { libc::statfs(c.as_ptr(), &mut st) } != 0 {
         return Err(io::Error::last_os_error());
     }
-    let fstype = unsafe { CStr::from_ptr(st.f_fstypename.as_ptr()) };
-    let on = unsafe { CStr::from_ptr(st.f_mntonname.as_ptr()) };
-    if on.to_bytes() != dst.as_bytes() {
-        return Ok(None);
-    }
-    let raw = unsafe { CStr::from_ptr(st.f_mntfromname.as_ptr()) };
-    let cut = raw.to_bytes().len() + 1 >= st.f_mntfromname.len();
-    let from = raw.to_string_lossy();
-    let from = from.strip_prefix("<above>:").unwrap_or(&from).to_string();
-    Ok(Some(Mnt { fstype: fstype.to_string_lossy().into_owned(), from, flags: st.f_flags as u64, cut }))
+    Ok(mnt_of(&st))
 }
 
-/// Unmounts every layer at /system_ex/app/<TID>, newest first, never MNT_FORCE (a running game
-/// keeps its stack: EBUSY is returned). A statfs failure there (removed USB under a nullfs:
-/// EPIPE/EAGAIN/EIO/ENOENT) counts as a stale mount; unmount(2) finds it by path string.
+/// The top mount exactly at `dst`, None if not a mount point. #145: statfs can fail on a mount point
+/// (EPIPE/errno 0), so fall back to the mount table (getfsstat MNT_NOWAIT).
+pub(crate) fn mount_source(dst: &str) -> io::Result<Option<Mnt>> {
+    match statfs_of(dst) {
+        Ok((on, m)) => Ok((on == dst).then_some(m)),
+        Err(e) if matches!(e.raw_os_error(), Some(libc::ENOENT | libc::ENOTDIR)) => Err(e),
+        Err(e) => layers(dst).map(|mut l| l.pop()).map_err(|t| err(format!("statfs {dst}: {e}; mount table: {t}"))),
+    }
+}
+
+/// Every mount as (mount point, layer), oldest first: getfsstat walks the mount list in mount order.
+pub(crate) fn mount_table() -> io::Result<Vec<(String, Mnt)>> {
+    Ok(statfs_table()?.iter().map(mnt_of).collect())
+}
+
+/// The one mount-table reader: every mount's statfs, oldest first. Own buffer per call, so no lock
+/// (~472 bytes per mount; the launch watcher reads it every drive sync).
+pub(crate) fn statfs_table() -> io::Result<Vec<libc::statfs>> {
+    // `extra`: room for mounts added between the two calls.
+    for extra in [8, 32, 128, 512] {
+        let n = unsafe { libc::getfsstat(ptr::null_mut(), 0, libc::MNT_NOWAIT) };
+        if n < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let mut buf: Vec<libc::statfs> = vec![unsafe { std::mem::zeroed() }; n as usize + extra];
+        let bytes = (buf.len() * std::mem::size_of::<libc::statfs>()) as libc::c_long;
+        let n = unsafe { libc::getfsstat(buf.as_mut_ptr(), bytes, libc::MNT_NOWAIT) };
+        if n < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // A full buffer may be a cut table.
+        if (n as usize) < buf.len() {
+            buf.truncate(n as usize);
+            return Ok(buf);
+        }
+    }
+    Err(err("the mount table kept growing".into()))
+}
+
+/// The layers mounted at `dst`, oldest first.
+fn layers(dst: &str) -> io::Result<Vec<Mnt>> {
+    Ok(mount_table()?.into_iter().filter(|(on, _)| on == dst).map(|(_, m)| m).collect())
+}
+
+/// A layer Kraken Mount may take off /system_ex/app/<TID>: a nullfs or unionfs (SMP's controlled
+/// top), never one of an installed copy (`.../user/app/...`, the system's own).
+pub(crate) fn controlled(fstype: &str, from: &str) -> bool {
+    matches!(fstype, "nullfs" | "unionfs") && !from.contains("/user/app/")
+}
+
+/// The top layer at `dst` when `controlled`, None when empty; Err (logged) for a foreign top, left alone.
+fn removable_top(tid: &str, dst: &str) -> io::Result<Option<Mnt>> {
+    let top = match mount_source(dst) {
+        Ok(t) => t,
+        Err(e) => {
+            log!("{tid}: statfs {dst}: {e}; reading its layers from the mount table");
+            ctx(layers(dst), || format!("mount table for {dst}"))?.pop()
+        }
+    };
+    match top {
+        Some(m) if !controlled(&m.fstype, &m.from) => {
+            log!("{tid}: {dst} top is a {} of {}, not Kraken Mount's; stack left alone", m.fstype, m.from);
+            Err(err(format!("{dst}: top is a {} of {}, not Kraken Mount's", m.fstype, m.from)))
+        }
+        t => Ok(t),
+    }
+}
+
+/// Held across every unmount + mount of a /system_ex/app/<TID> stack and by the launch watcher mounting it
+/// as /app0, so a launch never sees the gap. Lock order: after the scan's `work` lock; nothing under it.
+static STACK_LOCK: Mutex<()> = Mutex::new(());
+
+pub fn lock_stacks() -> MutexGuard<'static, ()> {
+    STACK_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn has_eboot(dir: &str) -> bool {
+    ["eboot.bin", "eboot2.bin"].iter().any(|n| Path::new(dir).join(n).is_file())
+}
+
+/// Start-up (SMP cleanup_duplicate_title_mounts): strips doubled layers of ours top-first, never MNT_FORCE;
+/// the scan remounts what is missing. A foreign top or EBUSY (running game) leaves the stack.
+/// `ours(tid, fstype, from)`: main's ownership rules.
+pub fn reset_duplicate_layers(ours: impl Fn(&str, &str, &str) -> bool) {
+    let mut stacks: std::collections::BTreeMap<String, Vec<Mnt>> = Default::default();
+    match mount_table() {
+        Ok(t) => t.into_iter().filter(|(on, _)| on.starts_with(&format!("{SYSTEM_EX_APP}/")))
+            .for_each(|(on, m)| stacks.entry(on).or_default().push(m)),
+        Err(e) => return log!("duplicate layers: mount table: {e}; not checked"),
+    }
+    for (dst, mut l) in stacks {
+        let tid = &dst[SYSTEM_EX_APP.len() + 1..];
+        let doubled = |l: &[Mnt]| {
+            l.iter().enumerate().any(|(i, a)| ours(tid, &a.fstype, &a.from) && l[..i].iter().any(|b| b.fstype == a.fstype && b.from == a.from))
+        };
+        let _stack = lock_stacks();
+        for _ in 0..8 {
+            let Some(top) = l.last().filter(|_| doubled(&l)) else { break };
+            if !ours(tid, &top.fstype, &top.from) {
+                log!("{tid}: {dst} has duplicate layers, but its top is a {} of {}; left alone", top.fstype, top.from);
+                break;
+            }
+            log!("{tid}: {dst} has duplicate layers ({}); unmounting the top {} of {}", l.len(), top.fstype, top.from);
+            if let Err(e) = crate::sys::unmount(&dst, 0) {
+                log!("{tid}: unmount {dst} ({}): {e}; left as it is", top.from);
+                break;
+            }
+            l = match layers(&dst) {
+                Ok(l) => l,
+                Err(e) => {
+                    log!("{tid}: duplicate layers: mount table: {e}; {dst} not checked again");
+                    break;
+                }
+            };
+        }
+    }
+}
+
+/// Unmounts every layer at /system_ex/app/<TID>, newest first, never MNT_FORCE (EBUSY = running game).
+/// A foreign top is an error; the system's layer stays. A statfs failure is a stale mount: unmount(2) goes by path.
 pub fn unmount_title(tid: &str) -> io::Result<()> {
+    let _stack = lock_stacks();
     let dst = format!("{SYSTEM_EX_APP}/{tid}");
+    let system_top = || mount_source(&dst).ok().flatten().is_some_and(|m| m.from.contains("/user/app/"));
     for _ in 0..4 {
-        match mount_source(&dst) {
-            Ok(None) => return Ok(()),
-            Ok(Some(m)) => log!("{tid}: unmounting {dst} ({} of {})", m.fstype, m.from),
-            Err(e) => log!("{tid}: statfs {dst}: {e}; unmounting it as stale"),
+        if system_top() {
+            return Ok(());
+        }
+        match removable_top(tid, &dst)? {
+            None => return Ok(()),
+            Some(m) => log!("{tid}: unmounting {dst} ({} of {})", m.fstype, m.from),
         }
         match crate::sys::unmount(&dst, 0) {
             Ok(()) => {}
@@ -197,8 +335,21 @@ pub fn unmount_title(tid: &str) -> io::Result<()> {
     }
     match mount_source(&dst) {
         Ok(None) => Ok(()),
+        _ if system_top() => Ok(()),
         _ => Err(err(format!("{dst}: still mounted after 4 unmounts"))),
     }
+}
+
+/// The title ids whose /system_ex/app/<TID> top layer passes `ours(tid, fstype, from)`
+/// (shutdown::release_all, with main's `ours` rules).
+pub fn controlled_titles(ours: impl Fn(&str, &str, &str) -> bool) -> io::Result<Vec<String>> {
+    let mut top = std::collections::BTreeMap::new();
+    for (on, m) in mount_table()? {
+        if let Some(tid) = on.strip_prefix(&format!("{SYSTEM_EX_APP}/")) {
+            top.insert(tid.to_string(), m);
+        }
+    }
+    Ok(top.into_iter().filter(|(t, m)| ours(t, &m.fstype, &m.from)).map(|(t, _)| t).collect())
 }
 
 /// SMP remount_system_ex: nmount(MNT_UPDATE) of /system_ex without MNT_RDONLY makes it writable.
@@ -211,16 +362,40 @@ fn remount_system_ex() -> io::Result<()> {
     crate::sys::nmount_opt(&opts, libc::MNT_UPDATE as i32)
 }
 
-/// SMP mount_title_nullfs: `src` must be a dir with eboot.bin or eboot2.bin; mkdir -p
-/// /system_ex/app/<TID> 0755, then nmount(fstype=nullfs, from, fspath, flags 0). Any other
-/// mount at the target (another tool's copy, a stale nullfs of a rebuilt cache, an old
-/// backport unionfs) is unmounted first.
-fn mount_title_nullfs(title_id: &str, src: &str) -> io::Result<()> {
+/// SMP mount_title_nullfs: nmount(nullfs, `src` -> /system_ex/app/<TID>). Other nullfs/unionfs there is unmounted first;
+/// a foreign top fails. `prepare_nullfs` runs before `lock_stacks` so slow USB I/O stays out of it. Ok(false): ours was current.
+fn mount_title_nullfs(title_id: &str, src: &str, same: bool) -> io::Result<bool> {
+    let dst = format!("{SYSTEM_EX_APP}/{title_id}");
+    // ponytail: at most 4 stacked layers, then give up (SMP has a full stack reset).
+    for _ in 0..4 {
+        match removable_top(title_id, &dst)? {
+            None => {
+                ctx(nmount(&[("fstype", "nullfs"), ("from", src), ("fspath", &dst)], 0), || {
+                    format!("nullfs {src} -> {dst}")
+                })?;
+                return Ok(true);
+            }
+            // Same source path is not enough: a rebuilt (deleted, recreated) cache dir leaves this
+            // mount on the old inode, and ShellCore then sees an empty app (0x80940033).
+            Some(m) if m.fstype == "nullfs" && m.from_is(src) && same => return Ok(false),
+            Some(m) => {
+                log!("{title_id}: {dst} is a {} of {} (not ours, or stale); unmounting it", m.fstype, m.from)
+            }
+        }
+        // Never MNT_FORCE: EBUSY means a running game holds the stack; leave it alone.
+        ctx(crate::sys::unmount(&dst, 0), || format!("unmount {dst} (title running?)"))?;
+    }
+    Err(err(format!("{dst}: still mounted after 4 unmounts")))
+}
+
+/// `mount_title_nullfs`'s checks, without the lock: `src` is a dir with its eboot, /system_ex/app/<TID>
+/// exists (mkdir -p, /system_ex remounted read-write when needed). Ok(same inode as `src`).
+fn prepare_nullfs(title_id: &str, src: &str) -> io::Result<bool> {
     let src_path = Path::new(src);
     if !src_path.is_dir() {
         return Err(err(format!("nullfs source {src} is not a directory")));
     }
-    if !src_path.join("eboot.bin").is_file() && !src_path.join("eboot2.bin").is_file() {
+    if !has_eboot(src) {
         return Err(err(format!("nullfs source {src} has no eboot.bin/eboot2.bin")));
     }
     let dst = format!("{SYSTEM_EX_APP}/{title_id}");
@@ -246,26 +421,7 @@ fn mount_title_nullfs(title_id: &str, src: &str) -> io::Result<()> {
         },
         Err(e) => return ctx(Err(e), || format!("mkdir {dst}")),
     }
-    // ponytail: at most 4 stacked layers, then give up (SMP has a full stack reset).
-    for _ in 0..4 {
-        match mount_source(&dst) {
-            Ok(None) => {
-                return ctx(nmount(&[("fstype", "nullfs"), ("from", src), ("fspath", &dst)], 0), || {
-                    format!("nullfs {src} -> {dst}")
-                });
-            }
-            // Same source path is not enough: a rebuilt (deleted, recreated) cache dir leaves this
-            // mount on the old inode, and ShellCore then sees an empty app (0x80940033).
-            Ok(Some(m)) if m.fstype == "nullfs" && m.from_is(src) && same_inode(&dst, src) => return Ok(()),
-            Ok(Some(m)) => {
-                log!("{title_id}: {dst} is a {} of {} (not ours, or stale); unmounting it", m.fstype, m.from)
-            }
-            Err(e) => log!("{title_id}: statfs {dst}: {e}; unmounting it as stale"),
-        }
-        // Never MNT_FORCE: EBUSY means a running game holds the stack; leave it alone.
-        ctx(crate::sys::unmount(&dst, 0), || format!("unmount {dst} (title running?)"))?;
-    }
-    Err(err(format!("{dst}: still mounted after 4 unmounts")))
+    Ok(same_inode(&dst, src))
 }
 
 /// SMP mount_backport_overlay: unionfs of the backport dir on top of the nullfs at
@@ -329,9 +485,8 @@ fn resolve_symbol(nid: &[u8], name: &[u8], label: &str) -> Result<*mut c_void, S
     if h.is_null() {
         return Err(format!("dlopen {APP_INST_UTIL}: {}", dlerror_str()));
     }
-    // The PS5 dynlib exports by NID (base64 of SHA1(name + suffix), first 8 bytes):
-    // Wudg3Xe3heE = sceAppInstUtilAppInstallTitleDir, Sx4TTyrQccE = sceAppInstUtilAppUnInstall.
-    // First through the SDK's module table (dump-forge ps5/launcher.c; -1 = this process).
+    // NIDs: Wudg3Xe3heE = sceAppInstUtilAppInstallTitleDir, Sx4TTyrQccE = sceAppInstUtilAppUnInstall.
+    // Resolved through the SDK module table first (dump-forge ps5/launcher.c; -1 = this process).
     extern "C" {
         fn kernel_dynlib_handle(pid: libc::pid_t, basename: *const c_char, handle: *mut u32) -> i32;
         fn kernel_dynlib_resolve(pid: libc::pid_t, handle: u32, nid: *const c_char) -> isize;
@@ -381,12 +536,12 @@ pub fn uninstall(tid: &str) -> io::Result<()> {
         let _appinst = crate::install::AppInst::lock();
         (unsafe { f(title_id.as_ptr()) }) as u32
     };
+    invalidate_title_ids();
     if rc == 0 { Ok(()) } else { Err(err(format!("sceAppInstUtilAppUnInstall({tid}): {rc:#x}"))) }
 }
 
-/// After an uninstall the title must count as unregistered: is_registered searches app.db as
-/// bytes, and a deleted row can survive in a free page. Removing the staged
-/// /user/app/<TID>/sce_sys/param.json makes it false, so a returning source registers in full.
+/// After an uninstall the title must count as unregistered: the byte-search fallback can still see a deleted row,
+/// so the staged /user/app/<TID>/sce_sys/param.json is removed.
 pub fn forget(tid: &str) {
     let p = Path::new(APP_BASE).join(tid).join("sce_sys/param.json");
     match fs::remove_file(&p) {
@@ -404,30 +559,29 @@ fn install_title_dir(title_id: &str) -> io::Result<()> {
         let _appinst = crate::install::AppInst::lock();
         (unsafe { f(tid.as_ptr(), base.as_ptr(), ptr::null_mut()) }) as u32
     };
+    invalidate_title_ids();
     if rc == 0 || rc == ALREADY_INSTALLED {
         return Ok(());
     }
     Err(err(format!("sceAppInstUtilAppInstallTitleDir({title_id}): {rc:#x}")))
 }
 
-/// dump-forge's last resort when sceAppInstUtilAppInstallTitleDir does not resolve (FW 12+):
-/// registers every folder under /user/app, so one call (~20 s) covers every title `register`
-/// staged in a scan pass, like SMP's install queue. The get_or_init runs the AppInstUtil init.
+/// dump-forge's last resort when InstallTitleDir does not resolve (FW 12+): registers every folder under /user/app
+/// (~20 s), so one call covers a scan pass. get_or_init runs the AppInstUtil init.
 pub fn install_all(title_ids: &[String]) -> io::Result<()> {
     extern "C" {
         fn sceAppInstUtilAppInstallAll(reserved: *mut c_void) -> i32;
     }
     let why = INSTALL_FN.get_or_init(resolve_install).as_ref().err().cloned().unwrap_or_default();
-    // Taken before the call: a tile staged while it runs (the tile thread) waits for the next pass
-    // instead of being marked registered by a call that never saw it.
-    // ponytail: taken either way: a failed tile keeps tile.ok "pending" and gets no retry until the
-    // next start, so a failing call does not repeat (~20 s) every pass.
+    // Taken before the call so a tile staged meanwhile waits for the next pass.
+    // ponytail: taken even on failure, so a failing call does not repeat (~20 s) every pass.
     let tile = TILE_STAGED.lock().unwrap().take();
     let t = std::time::Instant::now();
     let rc = {
         let _appinst = crate::install::AppInst::lock();
         (unsafe { sceAppInstUtilAppInstallAll(ptr::null_mut()) }) as u32
     };
+    invalidate_title_ids();
     let ms = t.elapsed().as_millis();
     let ids: Vec<&str> = title_ids.iter().map(String::as_str).chain(tile.as_ref().map(|_| TILE_ID)).collect();
     log!("{}: {why}; sceAppInstUtilAppInstallAll: {rc:#x} ({ms} ms)", ids.join(", "));
@@ -446,10 +600,9 @@ pub fn install_all(title_ids: &[String]) -> io::Result<()> {
     Ok(())
 }
 
-/// SMP mount_and_install: stage `sce_sys` into /user/app/<TID> (sce_sys + icon0.png) and
-/// /user/appmeta/<TID> (param.*, *.png incl. pic0/pic1, *.dds, *.at9), trophy metadata, nullfs
-/// `app0` at /system_ex/app/<TID>, the optional backport unionfs on top, then register.
-/// Ok(false): staged and mounted only, waiting for the pass's `install_all` (no TitleDir).
+/// SMP mount_and_install: stage `sce_sys` into /user/app/<TID> and /user/appmeta/<TID>, trophy metadata, nullfs
+/// `app0` at /system_ex/app/<TID>, optional backport unionfs, then register.
+/// Ok(false): staged and mounted, waiting for the pass's `install_all`.
 pub fn register(title_id: &str, app0: &Path, sce_sys: &Path, backport: Option<&Path>) -> io::Result<bool> {
     ctx(register_inner(title_id, app0, sce_sys, backport), || format!("register {title_id} ({})", app0.display()))
 }
@@ -460,7 +613,8 @@ fn register_inner(title_id: &str, app0: &Path, sce_sys: &Path, backport: Option<
     ctx(copy_dir(title_id, sce_sys, &user_sce_sys), || {
         format!("copy {} -> {}", sce_sys.display(), user_sce_sys.display())
     })?;
-    let (icon_src, icon_dst) = (sce_sys.join("icon0.png"), app_dir.join("icon0.png"));
+    // The staged copy: its names are lowercase (SMP copies the icon from there too).
+    let (icon_src, icon_dst) = (user_sce_sys.join("icon0.png"), app_dir.join("icon0.png"));
     ctx(copy_file(title_id, &icon_src, &icon_dst), || {
         format!("copy {} -> {}", icon_src.display(), icon_dst.display())
     })?;
@@ -482,16 +636,16 @@ fn register_inner(title_id: &str, app0: &Path, sce_sys: &Path, backport: Option<
 /// the caller (scan thread, launch watcher); APP_DB_LOCK still serializes the writes.
 pub fn spawn_snd0info(title_id: &str, delay_ms: u64) {
     let tid = title_id.to_string();
-    std::thread::spawn(move || {
+    if let Err(e) = std::thread::Builder::new().spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(delay_ms));
         set_snd0info(&tid);
-    });
+    }) {
+        log!("{title_id}: snd0info thread failed: {e}");
+    }
 }
 
-/// Ok when the home-screen title looks like one Kraken Mount staged; Err(path) when the path
-/// shows a real install: /user/app/<TID>/app.pkg, a copy on an M.2 drive
-/// (/mnt/ext{0,1}/user/app/<TID>), or no /user/app/<TID>/sce_sys/param.json (we write one).
-/// ponytail: a layout heuristic, not an app.db lookup; an install laid out like ours reads as ours.
+/// Ok when the title looks Kraken-staged; Err(path) when it shows a real install: /user/app/<TID>/app.pkg, an M.2 copy,
+/// or no staged sce_sys/param.json. ponytail: layout heuristic, not an app.db lookup.
 pub fn is_ours(title_id: &str) -> Result<(), PathBuf> {
     is_ours_in(Path::new("/"), title_id)
 }
@@ -511,15 +665,16 @@ fn is_ours_in(root: &Path, title_id: &str) -> Result<(), PathBuf> {
 extern "C" {
     /// ps5/appdb.c: one statement with ?1 = `arg`; rows changed, or -1 with the error in `err`.
     fn km_sqlite_exec1(path: *const c_char, sql: *const c_char, arg: *const c_char, err: *mut c_char, errlen: usize) -> i32;
+    /// ps5/appdb.c: tbl_contentinfo's distinct title ids as "TID,TID,..." in `buf`; the count, or -1.
+    fn km_sqlite_title_ids(path: *const c_char, buf: *mut c_char, buflen: usize, err: *mut c_char, errlen: usize) -> i32;
 }
 
 /// The scan thread and the launch watcher both write app.db.
 static APP_DB_LOCK: Mutex<()> = Mutex::new(());
 
 const APP_DB_WAL: &str = "/system_data/priv/mms/app.db-wal";
-/// ?1 = comma-joined title ids: one statement, so one write transaction for any number of titles
-/// (a no-op UPDATE still takes the write lock). ponytail: instr() scans tbl_contentinfo (a few
-/// hundred rows); title ids are [A-Z0-9], never a comma.
+/// ?1 = comma-joined title ids: one statement, one write transaction. ponytail: instr() scans tbl_contentinfo
+/// (a few hundred rows); title ids never contain a comma.
 const SND0_SQL: &str = "UPDATE tbl_contentinfo SET snd0info = '/user/appmeta/' || titleId || '/snd0.at9' \
     WHERE instr(',' || ?1 || ',', ',' || titleId || ',') > 0 \
     AND snd0info IS NOT '/user/appmeta/' || titleId || '/snd0.at9'";
@@ -570,9 +725,8 @@ pub fn set_snd0info(title_id: &str) {
     exec_snd0info(&[title_id]);
 }
 
-/// When app.db or its WAL changed (mtime/size) since the last good sync, one background UPDATE
-/// for the registered titles. Installed games are skipped: their row is the system's. A failed
-/// sync keeps the old stamp, so the next pass retries it.
+/// When app.db or its WAL changed since the last good sync, one background UPDATE for registered titles
+/// (installed games skipped). A failed sync keeps the old stamp, so the next pass retries.
 pub fn sync_snd0info_if_changed(tids: &HashSet<String>) {
     let stamp = app_db_stamp();
     if *LAST_APP_DB_STAMP.lock().unwrap_or_else(|e| e.into_inner()) == Some(stamp) {
@@ -583,22 +737,85 @@ pub fn sync_snd0info_if_changed(tids: &HashSet<String>) {
     }
     let list: Vec<String> =
         tids.iter().filter(|t| has_snd0(t) && !crate::installed::is_installed(t)).cloned().collect();
-    std::thread::spawn(move || {
+    if let Err(e) = std::thread::Builder::new().spawn(move || {
         let refs: Vec<&str> = list.iter().map(String::as_str).collect();
         if exec_snd0info(&refs) {
             *LAST_APP_DB_STAMP.lock().unwrap_or_else(|e| e.into_inner()) = Some(app_db_stamp());
         }
         SND0_SYNCING.store(false, Ordering::SeqCst);
-    });
+    }) {
+        log!("snd0info sync thread failed: {e}");
+        SND0_SYNCING.store(false, Ordering::SeqCst);
+    }
 }
 
-/// True when the title is on the home screen already: /user/app/<TID>/sce_sys/param.json,
-/// /user/appmeta/<TID>/param.json, and the title id in app.db (SMP checks app.db + is_installed).
-/// ponytail: app.db is searched for the TID bytes, no SELECT; a deleted row still in a free page
-/// reads as registered (a rebuild re-registers). Unreadable app.db = not registered.
+/// app.db's title ids (`db_title_ids`) with when they were read and app.db's stamp then; None = the query failed.
+type TitleIds = Option<Arc<HashSet<String>>>;
+static TITLE_IDS: Mutex<Option<(Instant, DbStamp, TitleIds)>> = Mutex::new(None);
+/// Bumped by invalidate_title_ids: a query started before it does not store its result.
+static TITLE_IDS_GEN: AtomicU64 = AtomicU64::new(0);
+/// Log once until it works again (the query, the fallback's read): /api/state polls often. Two
+/// flags: the fallback runs only after the query failed, so one flag would hide the read error.
+static QUERY_FAILED: AtomicBool = AtomicBool::new(false);
+static DB_READ_FAILED: AtomicBool = AtomicBool::new(false);
+
+/// Drops the cached title ids: called where Kraken Mount itself changes app.db's rows.
+fn invalidate_title_ids() {
+    let mut cache = TITLE_IDS.lock().unwrap_or_else(|e| e.into_inner());
+    TITLE_IDS_GEN.fetch_add(1, Ordering::SeqCst);
+    *cache = None;
+}
+
+/// The ps5/appdb.c query, reused while app.db and its WAL keep their (mtime, len) (60 s at most; a failed
+/// query 2 s), so /api/state polls stat two files instead of opening app.db; run outside the lock (may wait
+/// 250 ms). None on failure: callers fall back to the byte search. Stamped before the query: a write during
+/// it is seen at the next call. ponytail: a write that keeps both mtime and len is seen within 60 s.
+fn db_title_ids() -> TitleIds {
+    let stamp = app_db_stamp();
+    let gen = {
+        let cache = TITLE_IDS.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((at, st, ids)) = cache.as_ref() {
+            let age = if ids.is_some() { 60 } else { 2 };
+            if *st == stamp && at.elapsed() < Duration::from_secs(age) {
+                return ids.clone();
+            }
+        }
+        TITLE_IDS_GEN.load(Ordering::SeqCst)
+    };
+    let ids = query_title_ids();
+    let mut cache = TITLE_IDS.lock().unwrap_or_else(|e| e.into_inner());
+    if TITLE_IDS_GEN.load(Ordering::SeqCst) == gen {
+        *cache = Some((Instant::now(), stamp, ids.clone()));
+    }
+    ids
+}
+
+fn query_title_ids() -> TitleIds {
+    let path = CString::new(APP_DB).ok()?;
+    // 10 bytes per title ("TID,"): room for 25k rows.
+    let mut buf = vec![0 as c_char; 256 * 1024];
+    let mut msg = [0 as c_char; 256];
+    let n = unsafe { km_sqlite_title_ids(path.as_ptr(), buf.as_mut_ptr(), buf.len(), msg.as_mut_ptr(), msg.len()) };
+    if n < 0 {
+        if !QUERY_FAILED.swap(true, Ordering::Relaxed) {
+            let e = unsafe { CStr::from_ptr(msg.as_ptr()) }.to_string_lossy();
+            log!("query {APP_DB} failed: {e}; searching its bytes instead");
+        }
+        return None;
+    }
+    QUERY_FAILED.store(false, Ordering::Relaxed);
+    let list = unsafe { CStr::from_ptr(buf.as_ptr()) }.to_string_lossy();
+    Some(Arc::new(list.split(',').filter(|t| !t.is_empty()).map(str::to_string).collect()))
+}
+
+/// True when the title is on the home screen: staged param.json files plus its id in app.db tbl_contentinfo (SMP: app.db + is_installed).
+/// Query failure falls back to a byte search of app.db (ponytail: a deleted row in a free page reads as registered).
 pub fn is_registered(title_id: &str) -> bool {
     if !staged(title_id) {
         return false;
+    }
+    if let Some(ids) = db_title_ids() {
+        return ids.contains(title_id);
     }
     match fs::read(APP_DB) {
         Ok(db) => db.windows(title_id.len()).any(|w| w == title_id.as_bytes()),
@@ -616,27 +833,26 @@ pub fn staged(title_id: &str) -> bool {
         && Path::new(APPMETA_BASE).join(title_id).join("param.json").is_file()
 }
 
-/// is_registered for many titles (web API status) with one pass over one app.db read, in `tids` order.
-
-static DB_READ_FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// ponytail: read on every call (each /api/state poll); app.db is a few MB at most.
+/// is_registered for many titles, in `tids` order, one (cached) app.db query.
+/// ponytail: the fallback reads app.db on every call (a few MB at most).
 pub fn registered(tids: &[&str]) -> Vec<bool> {
     let staged: Vec<bool> = tids.iter().map(|t| staged(t)).collect();
     if !staged.contains(&true) {
         return staged;
     }
+    if let Some(ids) = db_title_ids() {
+        return tids.iter().zip(staged).map(|(t, s)| s && ids.contains(*t)).collect();
+    }
     let db = match fs::read(APP_DB) {
         Ok(db) => db,
         Err(e) => {
-            // Once until it reads again: /api/state polls this every second or two per open UI.
-            if !DB_READ_FAILED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            if !DB_READ_FAILED.swap(true, Ordering::Relaxed) {
                 log!("read {APP_DB}: {e}; titles shown as not registered");
             }
             return vec![false; tids.len()];
         }
     };
-    DB_READ_FAILED.store(false, std::sync::atomic::Ordering::Relaxed);
+    DB_READ_FAILED.store(false, Ordering::Relaxed);
     let wanted: HashSet<&[u8]> = tids.iter().zip(&staged).filter(|(_, s)| **s).map(|(t, _)| t.as_bytes()).collect();
     // Every TID-shaped 9-byte run of app.db (a TID is 9 bytes, crate::scan::valid_tid).
     let mut found: HashSet<&[u8]> = HashSet::new();
@@ -657,6 +873,7 @@ pub fn mount(title_id: &str, app0: &Path, backport: Option<&Path>) -> io::Result
 /// Takes our cache nullfs off the top of /system_ex/app/<TID> (an installed title run through ng), never
 /// MNT_FORCE and never a layer below it; Ok when ours is not on top (nothing of ours to take).
 pub fn drop_cache_layer(title_id: &str) -> io::Result<()> {
+    let _stack = lock_stacks();
     let dst = format!("{SYSTEM_EX_APP}/{title_id}");
     let cache = crate::cache::dir(title_id);
     match mount_source(&dst) {
@@ -669,38 +886,40 @@ pub fn drop_cache_layer(title_id: &str) -> io::Result<()> {
     }
 }
 
-/// `mount` for an installed title run through ng (scan::installed_pkg): our cache nullfs at
-/// /system_ex/app/<TID>, the console's registration untouched. A layer of the system's there is never
-/// unmounted: ours goes on top of it (main's drop_old_mount takes ours off, top first, when ng is
-/// switched off). An unreadable statfs is refused.
+/// `mount` for an installed title run through ng: our cache nullfs at /system_ex/app/<TID>, registration untouched.
+/// The system's layer is never unmounted (main's drop_old_mount takes ours off when ng is off); an unreadable mount point is refused.
 pub fn mount_over_install(title_id: &str, app0: &Path) -> io::Result<()> {
     let dst = format!("{SYSTEM_EX_APP}/{title_id}");
     let src = app0.to_str().ok_or_else(|| err(format!("non-UTF-8 path {}", app0.display())))?;
+    let same = ctx(prepare_nullfs(title_id, src), || format!("mount {title_id} ({src})"))?;
+    let _stack = lock_stacks();
+    // The lock is held: `mount` would take it again.
+    let mount = || ctx(mount_locked(title_id, src, None, same), || format!("mount {title_id} ({src})"));
     match mount_source(&dst) {
         // Nothing mounted there (or no mount point yet): the usual mount (mkdir, /system_ex remount).
-        Ok(None) => mount(title_id, app0, None),
-        Err(e) if matches!(e.raw_os_error(), Some(libc::ENOENT | libc::ENOTDIR)) => mount(title_id, app0, None),
+        Ok(None) => mount(),
+        Err(e) if matches!(e.raw_os_error(), Some(libc::ENOENT | libc::ENOTDIR)) => mount(),
         Err(e) => Err(err(format!("statfs {dst}: {e}; not mounted"))),
-        Ok(Some(m)) if m.fstype == "nullfs" && m.from_is(src) && same_inode(&dst, src) => Ok(()),
+        Ok(Some(m)) if m.fstype == "nullfs" && m.from_is(src) && same => Ok(()),
         Ok(Some(m)) => {
             // Ours on an old inode (a rebuilt cache): off first, never MNT_FORCE. Anything else stays below.
             if m.fstype == "nullfs" && m.from_is(src) {
                 log!("{title_id}: {dst} is a stale nullfs of {}; unmounting it", m.from);
                 ctx(crate::sys::unmount(&dst, 0), || format!("unmount {dst}"))?;
                 if mount_source(&dst).ok().flatten().is_none() {
-                    return mount(title_id, app0, None);
+                    return mount();
                 }
             }
+            refuse_stopping(title_id)?;
             ctx(crate::sys::nmount(&[("fstype", "nullfs"), ("from", src), ("fspath", &dst)], 0), || {
                 format!("nullfs {src} -> {dst} (over the system's layer)")
-            })
+            })?;
+            check_eboot(title_id, &dst, src, 1)
         }
     }
 }
 
-/// `mount` for a moved folder game: the whole stack is redone on the new `app0` even when the
-/// backport overlay on top is current (the nullfs under it still shows the old folder). Never
-/// MNT_FORCE: a running game's stack fails with EBUSY.
+/// `mount` for a moved folder game: the whole stack is redone, as the nullfs under a current backport overlay shows the old folder. Never MNT_FORCE.
 pub fn remount(title_id: &str, app0: &Path, backport: Option<&Path>) -> io::Result<()> {
     ctx(mount_inner(title_id, app0, backport, false), || format!("remount {title_id} ({})", app0.display()))
 }
@@ -721,34 +940,87 @@ pub fn drop_backport(title_id: &str, app0: &Path) -> io::Result<()> {
     }
 }
 
-/// `keep_active`: keep a live overlay of the same backport (fresh cache). A full register
-/// (after a build) remounts the stack, since a recreated game folder leaves the old lower nullfs.
+/// SMP: after the mount, eboot.bin (or eboot2.bin) must be reachable through `dst`; else the
+/// `mounted` layers this call put there come off again (top first, never MNT_FORCE) and it fails.
+fn check_eboot(title_id: &str, dst: &str, src: &str, mounted: usize) -> io::Result<()> {
+    if has_eboot(dst) {
+        return Ok(());
+    }
+    log!("{title_id}: no eboot.bin/eboot2.bin through {dst} (source {src}); rolling back {mounted} layer(s)");
+    for _ in 0..mounted {
+        if let Err(e) = crate::sys::unmount(dst, 0) {
+            log!("{title_id}: rollback: unmount {dst}: {e}");
+            break;
+        }
+    }
+    Err(err(format!("{dst}: no eboot.bin/eboot2.bin after mounting {src}; rolled back")))
+}
+
+/// SMP BACKPORT_OVERLAY_ACTIVE plus the nullfs below checked: unionfs of `backport` over our nullfs of `src`, `src` has its eboot,
+/// and src's filesystem is older than that nullfs (a replugged USB leaves the nullfs on the dead mount).
+fn backport_active(title_id: &str, dst: &str, src: &str, backport: &str) -> bool {
+    // One statfs first: the whole table only when the top is that backport's unionfs.
+    if !mount_source(dst).ok().flatten().is_some_and(|m| m.fstype == "unionfs" && m.from_is(backport)) {
+        return false;
+    }
+    let Ok(table) = mount_table() else { return false };
+    let at: Vec<usize> = (0..table.len()).filter(|&i| table[i].0 == dst).collect();
+    let [.., lower, top] = at[..] else { return false };
+    let (low, up) = (&table[lower].1, &table[top].1);
+    if up.fstype != "unionfs" || !up.from_is(backport) {
+        return false;
+    }
+    let home = statfs_of(src).ok().map(|(on, _)| on);
+    let live = low.fstype == "nullfs" && low.from_is(src) && has_eboot(src)
+        && home.is_some_and(|h| table.iter().rposition(|(on, _)| *on == h).is_some_and(|i| i < lower));
+    if !live {
+        log!("{title_id}: {dst}: the layer under the backport ({} of {}) is not a live nullfs of {src}; remounting", low.fstype, low.from);
+    }
+    live
+}
+
+/// `keep_active`: keep a live overlay of the same backport. A full register remounts the stack (a recreated game folder
+/// leaves the old lower nullfs). Checks run first, then `lock_stacks` for unmount + mount + eboot check.
 fn mount_inner(title_id: &str, app0: &Path, backport: Option<&Path>, keep_active: bool) -> io::Result<()> {
     let src = app0.to_str().ok_or_else(|| err(format!("non-UTF-8 path {}", app0.display())))?;
     let dst = format!("{SYSTEM_EX_APP}/{title_id}");
-    // SMP keeps an active overlay of the same backport (BACKPORT_OVERLAY_ACTIVE). Only folder
-    // sources get one; only the fresh-cache path (keep_active) trusts the nullfs below it.
-    let active = keep_active && match (backport.and_then(|b| b.to_str()), mount_source(&dst)) {
-        (Some(b), Ok(Some(m))) => m.fstype == "unionfs" && m.from_is(b),
-        _ => false,
-    };
-    if !active {
-        mount_title_nullfs(title_id, src)?;
-        if let Some(backport) = backport {
-            mount_backport_overlay(title_id, backport)?;
-        }
+    // Only folder sources get a backport; only the fresh-cache path (keep_active) keeps the overlay.
+    if keep_active && backport.and_then(|b| b.to_str()).is_some_and(|b| backport_active(title_id, &dst, src, b)) {
+        return Ok(());
+    }
+    let same = prepare_nullfs(title_id, src)?;
+    let _stack = lock_stacks();
+    mount_locked(title_id, src, backport, same)
+}
+
+/// After release_all (Stop, shutdown) nothing is mounted again; checked under `lock_stacks`.
+fn refuse_stopping(title_id: &str) -> io::Result<()> {
+    if crate::shutdown::stopping() {
+        return Err(err(format!("{title_id}: Kraken Mount is stopping or in rest mode; not mounted")));
     }
     Ok(())
 }
 
-/// The home-screen tile: /user/app/KRKN00001/sce_sys/{param.json,icon0.png}, a web shortcut
-/// whose deeplinkUri opens the payload's web UI in the console's browser (shape from
-/// ps5-dump-forge tile.rs). Only sce_sys is written, as dump-forge does: no appmeta, no
-/// /system_ex, no eboot.
+/// `mount_inner` under `lock_stacks`: the nullfs, the backport unionfs, the eboot check.
+fn mount_locked(title_id: &str, src: &str, backport: Option<&Path>, same: bool) -> io::Result<()> {
+    refuse_stopping(title_id)?;
+    let dst = format!("{SYSTEM_EX_APP}/{title_id}");
+    let mut mounted = usize::from(mount_title_nullfs(title_id, src, same)?);
+    if let Some(backport) = backport {
+        mount_backport_overlay(title_id, backport)?;
+        mounted += 1;
+    }
+    if mounted == 0 {
+        return Ok(());
+    }
+    check_eboot(title_id, &dst, src, mounted)
+}
+
+/// The home-screen tile: /user/app/KRKN00001/sce_sys/{param.json,icon0.png}, a web shortcut whose deeplinkUri opens the web UI
+/// (shape from dump-forge tile.rs). Only sce_sys, as dump-forge does.
 const TILE_ID: &str = "KRKN00001";
 /// "pending" while not yet registered, else the param.json hash of the last successful registration.
 const TILE_MARKER: &str = "/data/krakenmount/tile.ok";
-const TILE_ICON: &[u8] = include_bytes!("../ps5/icon0.png");
 /// FW 12+ (no TitleDir): the param.json hash of a tile staged in /user/app, waiting for the scan
 /// pass's `install_all` (InstallAll registers it with every other /user/app folder).
 static TILE_STAGED: Mutex<Option<String>> = Mutex::new(None);
@@ -785,8 +1057,12 @@ fn write_if_changed(path: &Path, bytes: &[u8]) -> io::Result<bool> {
         return Ok(false);
     }
     let tmp = path.with_extension("krkn-tmp");
-    ctx(fs::write(&tmp, bytes), || format!("write {}", tmp.display()))?;
-    ctx(fs::rename(&tmp, path), || format!("rename -> {}", path.display()))?;
+    let r = ctx(fs::write(&tmp, bytes), || format!("write {}", tmp.display()))
+        .and_then(|()| ctx(fs::rename(&tmp, path), || format!("rename -> {}", path.display())));
+    if r.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    r?;
     Ok(true)
 }
 
@@ -816,7 +1092,10 @@ fn ensure_tile(port: u16) -> io::Result<String> {
     let param = tile_param_json(port);
     let hash = fnv1a(&param);
     let mut written = Vec::new();
-    for (name, bytes) in [("param.json", &param[..]), ("icon0.png", TILE_ICON)] {
+    // No bundled icon (logged): the one on disk stays.
+    let icon = crate::bundled("icon0.png");
+    for (name, bytes) in [("param.json", Some(&param[..])), ("icon0.png", icon.as_deref())] {
+        let Some(bytes) = bytes else { continue };
         if write_if_changed(&sys.join(name), bytes)? {
             written.push(name);
         }

@@ -8,15 +8,31 @@ use std::fs;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
 pub const PORT: u16 = 8097;
 const MAX_REQUEST: usize = 16 << 10;
 const LOG_LINES: usize = 100;
+/// The page: gzipped with `__VERSION__` filled in by ps5/build.sh (ui-gz), else the source (host check).
+/// ponytail: no inflate fallback for a client without Accept-Encoding: gzip; every browser sends it.
+#[cfg(feature = "ui-gz")]
+const UI: &[u8] = include_bytes!(env!("KRAKEN_UI_GZ"));
+#[cfg(feature = "ui-gz")]
+const UI_TYPE: &str = "text/html; charset=utf-8\r\nContent-Encoding: gzip";
+#[cfg(not(feature = "ui-gz"))]
 const UI: &str = include_str!("ui.html");
-const APP_ICON: &[u8] = include_bytes!("../ps5/icon0.png");
+#[cfg(not(feature = "ui-gz"))]
+const UI_TYPE: &str = "text/html; charset=utf-8";
+
+/// The bytes `GET /` serves.
+fn ui() -> Vec<u8> {
+    #[cfg(feature = "ui-gz")]
+    return UI.to_vec();
+    #[cfg(not(feature = "ui-gz"))]
+    UI.replace("__VERSION__", env!("CARGO_PKG_VERSION")).into_bytes()
+}
 
 #[derive(Clone)]
 pub struct Game {
@@ -79,43 +95,43 @@ impl State {
 
     /// Updates the entry of the source at `path` (if still listed).
     pub fn update(&self, path: &Path, f: impl FnOnce(&mut Game)) {
-        if let Some(g) = self.games.lock().unwrap().iter_mut().find(|g| g.src.path == path) {
+        if let Some(g) = self.games.lk().iter_mut().find(|g| g.src.path == path) {
             f(g);
         }
     }
 
     /// Wakes the scan loop now.
     pub fn wake(&self) {
-        *self.rescan.lock().unwrap() = true;
+        *self.rescan.lk() = true;
         self.wake.notify_all();
     }
 
     /// Blocks until `wake` or `timeout`, then clears the flag.
     pub fn wait(&self, timeout: Duration) {
-        let flag = self.rescan.lock().unwrap();
-        let (mut flag, _) = self.wake.wait_timeout_while(flag, timeout, |f| !*f).unwrap();
+        let flag = self.rescan.lk();
+        let (mut flag, _) = self.wake.wait_timeout_while(flag, timeout, |f| !*f).unwrap_or_else(|e| e.into_inner());
         *flag = false;
     }
 
     /// A game runs: no scan/build/register/purge until it exits (requests stay queued).
     pub fn paused(&self) -> bool {
-        !self.running.lock().unwrap().is_empty()
+        !self.running.lk().is_empty()
     }
 
     /// paused, minus a running homebrew (a launcher like Playden waits for its new games on the home
     /// screen): the scan loop goes on and only leaves that title alone (main.rs `process`).
     pub fn game_running(&self) -> bool {
-        self.running.lock().unwrap().iter().any(|t| !crate::scan::homebrew(t))
+        self.running.lk().iter().any(|t| !crate::scan::homebrew(t))
     }
 
     /// Title ids of the library (duplicates excluded).
     pub fn library(&self) -> Vec<String> {
-        let games = self.games.lock().unwrap();
+        let games = self.games.lk();
         games.iter().filter(|g| g.status != "duplicate").map(|g| g.src.title_id.clone()).collect()
     }
 
     fn source(&self, tid: &str) -> Option<Source> {
-        let games = self.games.lock().unwrap();
+        let games = self.games.lk();
         games.iter().find(|g| g.src.title_id == tid && g.status != "duplicate").map(|g| g.src.clone())
     }
 }
@@ -235,96 +251,184 @@ fn installed_refusal(src: &Source) -> Option<&'static str> {
     (src.kind == Kind::Installed || crate::scan::installed_pkg(src)).then_some("an installed game: uninstall it from the console's menu")
 }
 
-/// Single instance: binds PORT, asking an older copy on it to quit first (POST /api/quit),
-/// retrying for 5 s. None: the port stays taken (an older build without /api/quit, or another
-/// app), so this copy must not run.
-pub fn take_port() -> Option<TcpListener> {
-    if let Ok(l) = TcpListener::bind(("0.0.0.0", PORT)) {
-        return Some(l);
-    }
+/// `web_ui = "loopback"` in this run, fixed at start.
+static LOOPBACK: AtomicBool = AtomicBool::new(false);
+
+/// "all" binds every address, "loopback" 127.0.0.1 only.
+fn bind_ip() -> &'static str {
+    if LOOPBACK.load(Ordering::Relaxed) { "127.0.0.1" } else { "0.0.0.0" }
+}
+
+/// Single instance: asks an older copy to quit (POST /api/quit), then binds PORT; retries 5 s. None: port taken.
+// Asked before binding: 0.0.0.0 and 127.0.0.1 listeners can coexist (SO_REUSEADDR). Asked each try:
+// it refuses while a scan pass runs.
+pub fn take_port(web_ui: &str) -> Option<TcpListener> {
+    LOOPBACK.store(web_ui == "loopback", Ordering::Relaxed);
     for _ in 0..20 {
-        // Asked again each try: the older copy refuses while a scan pass (a build) runs.
-        if let Ok(mut s) = TcpStream::connect(("127.0.0.1", PORT)) {
-            let _ = s.write_all(b"POST /api/quit HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\n\r\n");
-        }
-        std::thread::sleep(Duration::from_millis(250));
-        if let Ok(l) = TcpListener::bind(("0.0.0.0", PORT)) {
-            return Some(l);
+        match TcpStream::connect(("127.0.0.1", PORT)) {
+            Ok(mut s) => {
+                let _ = s.write_all(b"POST /api/quit HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\n\r\n");
+                std::thread::sleep(Duration::from_millis(250));
+            }
+            Err(_) => {
+                if let Ok(l) = TcpListener::bind((bind_ip(), PORT)) {
+                    return Some(l);
+                }
+                std::thread::sleep(Duration::from_millis(250));
+            }
         }
     }
     None
 }
 
-/// Listens on 0.0.0.0:PORT forever, one short-lived thread per connection. Once bound, registers
-/// the home-screen tile that opens the UI (once, in its own thread).
-pub fn serve(state: Arc<State>, mut listener: TcpListener) {
+/// A poisoned lock still holds its data (and panic=abort never poisons): take it, never panic.
+trait Lk<T> {
+    fn lk(&self) -> MutexGuard<'_, T>;
+}
+impl<T> Lk<T> for Mutex<T> {
+    fn lk(&self) -> MutexGuard<'_, T> {
+        self.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// Most connections handled at once, both ports together; more are closed at accept. Idle ones end
+/// by the read timeout in `handle`.
+const MAX_CONNS: usize = 32;
+static CONNS: AtomicUsize = AtomicUsize::new(0);
+
+struct ConnGuard;
+impl ConnGuard {
+    fn take() -> Option<ConnGuard> {
+        if CONNS.fetch_add(1, Ordering::AcqRel) >= MAX_CONNS {
+            CONNS.fetch_sub(1, Ordering::AcqRel);
+            return None;
+        }
+        Some(ConnGuard)
+    }
+}
+impl Drop for ConnGuard {
+    fn drop(&mut self) {
+        CONNS.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// Connection threads' stack: handlers keep only small arrays on it (SQLite, serde_json, the Files plan's
+/// per-folder recursion, image probes); the 2 MiB default reserved 64 MiB at the cap.
+const CONN_STACK: usize = 512 << 10;
+
+/// One short-lived thread for `conn`, within MAX_CONNS. A failed spawn drops the closure: the connection
+/// closes and the slot frees.
+fn spawn_conn(state: &Arc<State>, conn: TcpStream, smp: bool) {
+    let port = if smp { SMP_PORT } else { PORT };
+    let Some(guard) = ConnGuard::take() else { return };
+    // The listeners are non-blocking (poll); `handle` relies on blocking reads with a timeout.
+    if let Err(e) = conn.set_nonblocking(false) {
+        log!("web: connection on port {port}: blocking mode failed: {e}");
+        return;
+    }
+    let state = state.clone();
+    if let Err(e) = std::thread::Builder::new().stack_size(CONN_STACK).spawn(move || {
+        let _guard = guard;
+        let _ = handle(&state, conn, smp);
+    }) {
+        log!("web: connection thread on port {port} failed: {e}");
+    }
+}
+
+/// A non-blocking listener: poll says when to accept, and a connection gone meanwhile only gives WouldBlock.
+fn nonblocking(l: TcpListener, port: u16) -> TcpListener {
+    if let Err(e) = l.set_nonblocking(true) {
+        log!("web: non-blocking listener on port {port} failed: {e}; an accept may wait for the next connection");
+    }
+    l
+}
+
+/// Accepts on PORT (bind_ip) and on 127.0.0.1:SMP_PORT from this one thread (poll on both), one short-lived
+/// thread per connection. Once bound, registers the home-screen tile that opens the UI (once, in its own
+/// thread). SMP_PORT is busy while ShadowMount+ still runs: bound again every 2 s until it is free, and
+/// after an accept error (rest mode, as PORT).
+pub fn serve(state: Arc<State>, listener: TcpListener) {
+    use std::os::fd::AsRawFd;
     log!("web UI on port {PORT}");
     std::thread::spawn(|| crate::register::register_tile(PORT));
+    let mut listener = nonblocking(listener, PORT);
+    let (mut smp, mut smp_logged): (Option<TcpListener>, bool) = (None, false);
+    // An error or hang-up with nothing to accept: the socket is dead, bind it again.
+    let dead = |r: libc::c_short| r & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0;
+    // FreeBSD's non-blocking accept says EWOULDBLOCK before it checks a broken listener, while poll
+    // keeps reporting POLLIN: that many readable-but-empty wakes in a row count as dead too.
+    const EMPTY_WAKES: u32 = 50;
+    let mut empty = [0u32; 2];
     loop {
-        match listener.accept() {
-            Ok((conn, _)) => {
-                let state = state.clone();
-                std::thread::spawn(move || {
-                    let _ = handle(&state, conn, false);
-                });
+        if smp.is_none() {
+            match TcpListener::bind(("127.0.0.1", SMP_PORT)) {
+                Ok(l) => {
+                    smp_logged = false;
+                    log!("ShadowMount+ API on 127.0.0.1:{SMP_PORT}");
+                    smp = Some(nonblocking(l, SMP_PORT));
+                }
+                Err(e) if !smp_logged => {
+                    smp_logged = true;
+                    log!("web: ShadowMount+ API port {SMP_PORT} busy ({e}); retrying every 2 s");
+                }
+                Err(_) => {}
             }
-            Err(e) => {
-                // Rest mode can close the listening socket (#110: after a wake the UI was gone and a
-                // second copy could bind the port). ponytail: any accept error rebinds (a transient one
-                // only drops the backlog); a dead socket whose accept blocks without an error is not seen.
-                log!("web: accept on port {PORT} failed: {e}; binding it again");
-                drop(listener);
-                listener = rebind(&state);
-                log!("web UI on port {PORT} again");
+        }
+        // A negative fd is skipped by poll: SMP_PORT not bound yet, wake in 2 s to try again.
+        let fd = |l: &TcpListener| libc::pollfd { fd: l.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        let mut fds = [fd(&listener), smp.as_ref().map_or(libc::pollfd { fd: -1, events: 0, revents: 0 }, fd)];
+        let timeout = if smp.is_some() { -1 } else { 2000 };
+        if unsafe { libc::poll(fds.as_mut_ptr(), 2, timeout) } < 0 {
+            let e = std::io::Error::last_os_error();
+            if e.kind() != std::io::ErrorKind::Interrupted {
+                log!("web: poll on ports {PORT}, {SMP_PORT} failed: {e}");
+                std::thread::sleep(Duration::from_secs(1));
+            }
+            continue;
+        }
+        if fds[0].revents != 0 {
+            let r = listener.accept();
+            empty[0] = if matches!(&r, Err(e) if e.kind() == std::io::ErrorKind::WouldBlock) { empty[0] + 1 } else { 0 };
+            match r {
+                Ok((conn, _)) => spawn_conn(&state, conn, false),
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && !dead(fds[0].revents) && empty[0] < EMPTY_WAKES => {}
+                Err(e) => {
+                    empty[0] = 0;
+                    // Rest mode can close the listening socket (#110: after a wake the UI was gone and a
+                    // second copy could bind the port). ponytail: any accept error rebinds (a transient one
+                    // only drops the backlog); SMP_PORT waits meanwhile (rebind sleeps 1 s per try).
+                    log!("web: accept on port {PORT} failed: {e}; binding it again");
+                    drop(listener);
+                    listener = nonblocking(rebind(&state), PORT);
+                    log!("web UI on port {PORT} again");
+                }
+            }
+        }
+        if let (Some(l), r) = (&smp, fds[1].revents) {
+            if r != 0 {
+                let a = l.accept();
+                empty[1] = if matches!(&a, Err(e) if e.kind() == std::io::ErrorKind::WouldBlock) { empty[1] + 1 } else { 0 };
+                match a {
+                    Ok((conn, _)) => spawn_conn(&state, conn, true),
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && !dead(r) && empty[1] < EMPTY_WAKES => {}
+                    Err(e) => {
+                        empty[1] = 0;
+                        log!("web: accept on port {SMP_PORT} failed: {e}; binding it again");
+                        smp = None;
+                    }
+                }
             }
         }
     }
 }
 
-/// ShadowMount+'s default API port: clients that only know ShadowMount+ (Playden, RecompStore)
-/// on the console reach /api/v1 here (#126). Loopback only on purpose (SMP binds 0.0.0.0): ps5upload
-/// on a PC probes this port and would see both mounters running.
+/// ShadowMount+'s API port, for clients that only know SMP (Playden, RecompStore; #126).
+// Loopback only (SMP binds 0.0.0.0): ps5upload on a PC probes it and would see two mounters.
 pub const SMP_PORT: u16 = 10101;
 
 /// Whether a request on SMP_PORT is served: only /api/v1 (the UI, /pkg and the native API stay on PORT).
 fn smp_request(head: &str) -> bool {
     head.split_whitespace().nth(1).is_some_and(|t| t.starts_with("/api/v1/"))
-}
-
-/// Serves /api/v1 on 127.0.0.1:SMP_PORT forever. The port is busy while ShadowMount+ still runs:
-/// binds every 2 s until it is free, and again after an accept error (rest mode, as serve).
-pub fn serve_smp(state: Arc<State>) {
-    let mut logged = false;
-    loop {
-        let listener = match TcpListener::bind(("127.0.0.1", SMP_PORT)) {
-            Ok(l) => l,
-            Err(e) => {
-                if !logged {
-                    logged = true;
-                    log!("web: ShadowMount+ API port {SMP_PORT} busy ({e}); retrying every 2 s");
-                }
-                std::thread::sleep(Duration::from_secs(2));
-                continue;
-            }
-        };
-        logged = false;
-        log!("ShadowMount+ API on 127.0.0.1:{SMP_PORT}");
-        loop {
-            match listener.accept() {
-                Ok((conn, _)) => {
-                    let state = state.clone();
-                    std::thread::spawn(move || {
-                        let _ = handle(&state, conn, true);
-                    });
-                }
-                Err(e) => {
-                    log!("web: accept on port {SMP_PORT} failed: {e}; binding it again");
-                    break;
-                }
-            }
-        }
-        std::thread::sleep(Duration::from_secs(1));
-    }
 }
 
 /// Binds PORT again, retrying every second. A newer copy that took the port meanwhile wins: this
@@ -333,7 +437,13 @@ fn rebind(state: &State) -> TcpListener {
     let mut logged = false;
     loop {
         std::thread::sleep(Duration::from_secs(1));
-        match TcpListener::bind(("0.0.0.0", PORT)) {
+        // A newer copy may hold the other address (0.0.0.0 vs 127.0.0.1, take_port): one that
+        // answers counts as AddrInUse even if this bind would work.
+        let bound = match TcpStream::connect(("127.0.0.1", PORT)) {
+            Ok(_) => Err(std::io::Error::from(std::io::ErrorKind::AddrInUse)),
+            Err(_) => TcpListener::bind((bind_ip(), PORT)),
+        };
+        match bound {
             Ok(l) => return l,
             // An install does not keep this copy: its /pkg URL is on PORT, which the other copy now
             // answers (404), and two copies would scan at once. The install fails; its marker left
@@ -375,8 +485,12 @@ fn cached(ctype: &'static str, body: impl Into<Vec<u8>>) -> Reply {
 /// The AppCache manifest: the tile's page opens offline (no payload yet) and starts the saved ELF.
 /// Its comment changes with the version and the page, so a new build's page is fetched again.
 fn appcache() -> String {
-    let hash = UI.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3));
-    format!("CACHE MANIFEST\n# {} {hash:016x}\nCACHE:\n/\n/app-icon.png\nNETWORK:\n*\n", env!("CARGO_PKG_VERSION"))
+    static HASH: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    let hash = HASH.get_or_init(|| ui().into_iter().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3)));
+    // A 404 entry fails the whole AppCache update: the icon is listed only when the bundle has it.
+    let have = cfg!(feature = "self-copy") || Path::new(&format!("{}/icon0.png", crate::BUNDLE)).is_file();
+    let icon = if have { "/app-icon.png\n" } else { "" };
+    format!("CACHE MANIFEST\n# {} {hash:016x}\nCACHE:\n/\n{icon}NETWORK:\n*\n", env!("CARGO_PKG_VERSION"))
 }
 
 fn no_content() -> Reply {
@@ -427,10 +541,35 @@ fn set_member(list: &mut Vec<String>, item: &str, on: bool) -> bool {
     on != had
 }
 
+/// Excludes `entry` (`on`) or includes it, by quer3q's rule (#135): include takes it off `exclude`,
+/// then puts it in `include` while an `exclude` entry above it still covers it; exclude takes it
+/// off `include`, then puts it in `exclude` while it is still scanned. True when a list changed.
+/// Include also drops the `include` entries below `entry` that no longer override an `exclude`
+/// entry (none in between), so including a whole folder starts it over: excluding it again later
+/// excludes everything in it. Exclude leaves the entries below alone (the most specific one wins).
+fn set_excluded(s: &mut Settings, entry: &str, on: bool) -> bool {
+    let mut changed = set_member(if on { &mut s.include } else { &mut s.exclude }, entry, false);
+    if crate::scan::excluded(Path::new(entry), &s.exclude, &s.include) != on {
+        changed |= set_member(if on { &mut s.exclude } else { &mut s.include }, entry, true);
+    }
+    if !on {
+        let below: Vec<String> = s.include.iter()
+            .filter(|i| Path::new(i.as_str()).starts_with(entry) && i.as_str() != entry).cloned().collect();
+        for i in below {
+            let rest: Vec<String> = s.include.iter().filter(|x| **x != i).cloned().collect();
+            if !crate::scan::excluded(Path::new(&i), &s.exclude, &rest) {
+                s.include = rest;
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
 /// An `exclude` entry as config.rs stores it: absolute, no trailing `/` (except "/" itself).
 fn exclude_entry(path: &str) -> Option<String> {
-    // A control character (newline, tab) does not survive config.toml's string syntax.
-    if !path.starts_with('/') || path.chars().any(char::is_control) {
+    // A control character does not survive config.toml's string syntax; a `..` entry never matches a scanned path.
+    if !path.starts_with('/') || path.chars().any(char::is_control) || Path::new(path).components().any(|c| c == Component::ParentDir) {
         return None;
     }
     let p = path.trim_end_matches('/');
@@ -441,7 +580,7 @@ fn exclude_entry(path: &str) -> Option<String> {
 /// into state.settings), held under the settings lock so a concurrent change is not lost. When `f`
 /// reports a change: saves, applies and wakes the scan loop. Ok(changed); a save error is logged.
 fn change_settings(state: &State, what: &str, f: impl FnOnce(&mut Settings) -> bool) -> std::io::Result<bool> {
-    let mut cur = state.settings.lock().unwrap();
+    let mut cur = state.settings.lk();
     let mut s = config::try_load().inspect_err(|e| log!("{what}: read {}: {e}", config::CONFIG_PATH))?;
     if !f(&mut s) {
         return Ok(false);
@@ -503,13 +642,21 @@ fn is_pkg_request(head: &str) -> bool {
 /// Request line + headers, and the body by Content-Length; Err(status) when the head exceeds
 /// MAX_REQUEST (431), the whole request would (413), or Content-Length is not a number (400).
 fn read_request(conn: &mut TcpStream) -> std::io::Result<Result<(String, Vec<u8>), u16>> {
+    // A whole request in REQUEST_TIME: a client trickling bytes under the read timeout would hold
+    // one of MAX_CONNS for minutes.
+    const REQUEST_TIME: Duration = Duration::from_secs(10);
+    let deadline = std::time::Instant::now() + REQUEST_TIME;
     let mut buf = Vec::with_capacity(1024);
     let mut chunk = [0u8; 2048];
     // (end of the head, end of the body)
     let mut need: Option<(usize, usize)> = None;
+    // Where the search for the head's end resumes (no rescan of the whole buffer per read).
+    let mut scanned = 0;
     loop {
         if need.is_none() {
-            if let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            let found = buf[scanned..].windows(4).position(|w| w == b"\r\n\r\n").map(|i| i + scanned);
+            scanned = buf.len().saturating_sub(3);
+            if let Some(end) = found {
                 let head = String::from_utf8_lossy(&buf[..end]).into_owned();
                 let len = head.lines().find_map(|l| {
                     let (k, v) = l.split_once(':')?;
@@ -535,6 +682,9 @@ fn read_request(conn: &mut TcpStream) -> std::io::Result<Result<(String, Vec<u8>
             None if buf.len() > MAX_REQUEST => return Ok(Err(431)),
             _ => {}
         }
+        if std::time::Instant::now() >= deadline {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
         let n = conn.read(&mut chunk)?;
         if n == 0 {
             return Err(std::io::ErrorKind::UnexpectedEof.into());
@@ -549,19 +699,19 @@ fn route(state: &Arc<State>, head: &str, body: &[u8], loopback: bool) -> Reply {
     let target = parts.next().unwrap_or("");
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     match (method, path) {
-        ("GET", "/") => cached("text/html; charset=utf-8", UI.replace("__VERSION__", env!("CARGO_PKG_VERSION"))),
+        ("GET", "/") => cached(UI_TYPE, ui()),
         ("GET", "/kraken.appcache") => cached("text/cache-manifest", appcache()),
-        ("GET", "/app-icon.png") => cached("image/png", APP_ICON),
+        ("GET", "/app-icon.png") => crate::bundled("icon0.png").map_or_else(not_found, |b| cached("image/png", b)),
         ("GET", "/api/state") => reply(200, "application/json", api_state(state)),
         ("GET", p) if p.starts_with("/api/sizes/") => sizes(state, &p["/api/sizes/".len()..]),
         ("POST", p) if p.starts_with("/api/sizes/") => duplicate_size(state, &p["/api/sizes/".len()..], body),
         ("GET", p) if p.starts_with("/api/report/") => report(state, &p["/api/report/".len()..]),
         ("GET", "/api/hidden") => {
-            let exclude = state.settings.lock().unwrap().exclude.clone();
+            let exclude = state.settings.lk().exclude.clone();
             reply(200, "application/json", serde_json::Value::from(hidden_json(&exclude)).to_string())
         }
         ("GET", "/api/settings") => {
-            let v = config::to_json(&state.settings.lock().unwrap());
+            let v = config::to_json(&state.settings.lk());
             reply(200, "application/json", v.to_string())
         }
         ("POST", "/api/settings") => post_settings(state, body),
@@ -589,6 +739,10 @@ fn route(state: &Arc<State>, head: &str, body: &[u8], loopback: bool) -> Reply {
             log!("quit refused: an install is running or queued");
             reply(409, "text/plain", "an install is running")
         }
+        ("POST", "/api/quit") if (loopback || body == b"shutdown") && crate::files::active() => {
+            log!("quit refused: a file job is running");
+            reply(409, "text/plain", "a file job is running")
+        }
         ("POST", "/api/quit") if loopback || body == b"shutdown" => {
             let user = body == b"shutdown";
             // A newer copy waits for the scan pass: quitting mid-build would leave a cache without
@@ -600,9 +754,13 @@ fn route(state: &Arc<State>, head: &str, body: &[u8], loopback: bool) -> Reply {
                 };
                 std::mem::forget(work);
             }
-            let settings = state.settings.lock().unwrap().clone();
+            let settings = state.settings.lk().clone();
             let toast = user && settings.notify;
             log!("{}", if user { "shut down from the web UI" } else { "quit requested by a newer copy" });
+            // The user's Stop releases our title stacks and images; a newer copy reuses them.
+            if user {
+                crate::shutdown::release_all(state);
+            }
             std::thread::spawn(move || {
                 if toast {
                     sys::notify(crate::i18n::stopped(crate::i18n::lang()));
@@ -633,7 +791,7 @@ fn route(state: &Arc<State>, head: &str, body: &[u8], loopback: bool) -> Reply {
         ("POST", "/api/rebuild-all") => {
             let tids = state.library();
             log!("rebuild of all {} games requested", tids.len());
-            state.forced.lock().unwrap().extend(tids);
+            state.forced.lk().extend(tids);
             state.wake();
             no_content()
         }
@@ -645,12 +803,21 @@ fn route(state: &Arc<State>, head: &str, body: &[u8], loopback: bool) -> Reply {
         ("POST", p) if p.starts_with("/api/launch/") => launch(state, &p["/api/launch/".len()..]),
         ("POST", p) if p.starts_with("/api/close/") => close(state, &p["/api/close/".len()..]),
         ("GET", "/api/qr") => qr(head),
+        // Files tab (src/files.rs): all reachable from the LAN, as the rest of the UI.
+        ("POST", "/api/files/list") => files_reply(crate::files::list(&String::from_utf8_lossy(body), &files_guard(state, false)).map(|v| v.to_string())),
+        ("POST", "/api/files/mkdir") => files_reply(crate::files::mkdir(&String::from_utf8_lossy(body), &files_guard(state, true)).map(|_| String::new())),
+        ("POST", "/api/files/rename") => files_rename(state, body),
+        ("POST", "/api/files/job") => files_job(state, body),
+        ("GET", "/api/files/job") => reply(200, "application/json", crate::files::status().to_string()),
+        ("POST", "/api/files/cancel") => if crate::files::cancel() { no_content() } else { reply(409, "text/plain", "no file job is running") },
         ("GET", "/api/fan") => reply(200, "application/json", crate::fan::status().to_string()),
         ("POST", p) if p.starts_with("/api/hide/") => match uninstall_keep(state, &p["/api/hide/".len()..], Some(body)) {
             Ok(_) => no_content(),
             Err(f) => f.text(),
         },
         ("POST", "/api/unhide") => unhide(state, body),
+        ("POST", "/api/files") => files(state, body),
+        ("POST", "/api/scanpath") => scanpath(state, body),
         ("POST", "/api/hidden/delete") => delete_hidden(state, body),
         ("POST", "/api/unhide-all") => unhide_all(state),
         ("POST", p) if p.starts_with("/api/backport/delete/") => match delete_backport(state, &p["/api/backport/delete/".len()..]) {
@@ -668,7 +835,7 @@ fn route(state: &Arc<State>, head: &str, body: &[u8], loopback: bool) -> Reply {
         ("GET", p) if p.starts_with("/icon/") => image(state, &p["/icon/".len()..], &["icon0.png"]),
         ("GET", p) if p.starts_with("/pic/") => image(state, &p["/pic/".len()..], &["pic0.png", "pic1.png"]),
         // Debug: read a file under /data (logs, klog.txt). Read-only.
-        ("GET", p) if p.starts_with("/file/data/") && state.settings.lock().unwrap().debug => {
+        ("GET", p) if p.starts_with("/file/data/") && state.settings.lk().debug => {
             dbg_file(&p["/file".len()..], query)
         }
         _ => not_found(),
@@ -677,7 +844,7 @@ fn route(state: &Arc<State>, head: &str, body: &[u8], loopback: bool) -> Reply {
 
 fn post_settings(state: &Arc<State>, body: &[u8]) -> Reply {
     // Held across the save: a concurrent /api/playgo change is not lost.
-    let mut cur = state.settings.lock().unwrap();
+    let mut cur = state.settings.lk();
     let file = match config::try_load() {
         Ok(f) => f,
         Err(e) => {
@@ -708,6 +875,9 @@ fn post_settings(state: &Arc<State>, body: &[u8]) -> Reply {
     }
     if v.get("exclude").is_none() {
         s.exclude.clone_from(&file.exclude);
+    }
+    if v.get("include").is_none() {
+        s.include.clone_from(&file.include);
     }
     if v.get("playgo_off").is_none() {
         s.playgo_off.clone_from(&file.playgo_off);
@@ -793,7 +963,7 @@ fn post_ng(state: &State, tid: &str, body: &[u8]) -> Reply {
         _ => return reply(400, "text/plain", "expected on or off"),
     };
     if src.kind == Kind::Folder(Packing::Plain) {
-        if !state.settings.lock().unwrap().inject_ampr {
+        if !state.settings.lk().inject_ampr {
             return reply(409, "text/plain", "inject_ampr is off: no folder game gets ampr-emu-ng");
         }
         return match change_settings(state, &format!("{tid}: ampr-emu-ng"), |s| set_member(&mut s.ampr_off, tid, !on)) {
@@ -827,12 +997,9 @@ fn post_ng(state: &State, tid: &str, body: &[u8]) -> Reply {
     }
 }
 
-/// The fakelib overlay of one title on (`off` false) or off (overlay_off; only launchers set it, through
-/// /api/v1/games/fakelib: the game sheet has no switch). Off is refused for a pkg:
-/// it needs ampr-emu-ng's pkg mode. `unlisted`: a valid title id not in the library is set too
-/// (games/fakelib: a launcher sets it before the title's folder is first scanned, which waits while
-/// the launcher runs, so the first build and launch already go without the overlay); else 404.
-/// Ok(listed).
+/// The fakelib overlay of one title on or off (overlay_off; /api/v1/games/fakelib). Off is refused for
+/// a pkg (needs ng's pkg mode). `unlisted`: a title not in the library yet is set too (a launcher sets
+/// it before the first scan), else 404. Ok(listed).
 fn set_overlay(state: &State, tid: &str, off: bool, unlisted: bool) -> Result<bool, Fail> {
     if !crate::scan::valid_tid(tid) {
         return Err(fail(404, libc::ENOENT, "not found"));
@@ -853,12 +1020,22 @@ fn set_overlay(state: &State, tid: &str, off: bool, unlisted: bool) -> Result<bo
     Ok(src.is_some())
 }
 
+/// Whether any component of `path` exists as a symlink (a link could point out of /data).
+/// ponytail: a swap between this check and the open is not caught; debug-only route.
+fn has_symlink(path: &str) -> bool {
+    let mut cur = PathBuf::new();
+    Path::new(path).components().any(|c| {
+        cur.push(c);
+        fs::symlink_metadata(&cur).is_ok_and(|m| m.file_type().is_symlink())
+    })
+}
+
 /// Serves an absolute path under /data (no traversal above /data). Whole file: first 256 KiB as
 /// text. With ?off=N&len=M: those bytes (M <= 16 MiB) as octet-stream, read in place, so large
 /// files can be pulled in pieces.
 fn dbg_file(path: &str, query: &str) -> Reply {
     use std::os::unix::fs::FileExt;
-    if path.contains("..") {
+    if path.contains("..") || has_symlink(path) {
         return not_found();
     }
     let arg = |k: &str| {
@@ -895,11 +1072,11 @@ fn report(state: &State, tid: &str) -> Reply {
     if !crate::scan::valid_tid(tid) {
         return not_found();
     }
-    let Some(g) = state.games.lock().unwrap().iter().find(|g| g.src.title_id == tid && g.status != "duplicate").cloned()
+    let Some(g) = state.games.lk().iter().find(|g| g.src.title_id == tid && g.status != "duplicate").cloned()
     else {
         return not_found();
     };
-    let s = state.settings.lock().unwrap().clone();
+    let s = state.settings.lk().clone();
     let ampr = crate::ampr_status();
     let crash = crate::crash::load().remove(tid);
     let log = log_tail();
@@ -944,23 +1121,18 @@ fn report_text(g: &Game, s: &Settings, ampr: &serde_json::Value, crash: Option<&
 }
 
 fn api_state(state: &State) -> Vec<u8> {
-    let playgo_off = {
-        let s = state.settings.lock().unwrap();
-        s.add_emulators.then(|| s.playgo_off.clone())
-    };
-    let (overlay_off, settings) = {
-        let s = state.settings.lock().unwrap();
-        (s.overlay_off.clone(), s.clone())
-    };
+    let settings = state.settings.lk().clone();
+    let playgo_off = settings.add_emulators.then_some(settings.playgo_off.as_slice());
+    let overlay_off = &settings.overlay_off;
     let crashes = crate::crash::load();
     // A rebuild asked for but not started yet (the pass picks it up, or a game is running).
-    let queued = state.forced.lock().unwrap().clone();
+    let queued = state.forced.lk().clone();
     // A copy: presence reads app.db, the mount table and the sources without holding the lock.
-    let all_games = state.games.lock().unwrap().clone();
+    let all_games = state.games.lk().clone();
     let installed = installed_map(&all_games);
     let install = install_summary(state, &all_games, &installed);
     let games: Vec<_> = all_games.iter().zip(presence(&all_games)).map(|(g, [registered, mounted, present])| {
-        let mut v = game_json(g, playgo_off.as_deref(), crashes.get(&g.src.title_id));
+        let mut v = game_json(g, playgo_off, crashes.get(&g.src.title_id));
         // The title has an installed copy (that row itself, or a Kraken source it beat).
         let have = installed.get(g.src.title_id.as_str());
         v["installed"] = have.is_some().into();
@@ -999,7 +1171,7 @@ fn api_state(state: &State) -> Vec<u8> {
     let log = String::from_utf8_lossy(&log);
     let lines: Vec<&str> = log.lines().collect();
     let tail = &lines[lines.len().saturating_sub(LOG_LINES)..];
-    let mut running: Vec<String> = state.running.lock().unwrap().iter().cloned().collect();
+    let mut running: Vec<String> = state.running.lk().iter().cloned().collect();
     running.sort();
     let v = serde_json::json!({
         "version": env!("CARGO_PKG_VERSION"),
@@ -1007,14 +1179,14 @@ fn api_state(state: &State) -> Vec<u8> {
         "busy": state.busy.load(Ordering::SeqCst),
         "scan_off": state.scan_off.load(Ordering::SeqCst),
         "paused": !running.is_empty(),
-        "waiting": *state.waiting.lock().unwrap(),
+        "waiting": *state.waiting.lk(),
         "running": running,
         "games": games,
         "install": install,
         "drives": drives,
         "cache": {
             "path": cache::CACHES,
-            "size": *state.cache_total.lock().unwrap(),
+            "size": *state.cache_total.lk(),
             "free": free,
             "low_space": state.low_space.load(Ordering::SeqCst),
             "ampr_present": Path::new(cache::AMPR_DIR).join("libSceAmpr.sprx").is_file(),
@@ -1125,7 +1297,7 @@ fn row_json(r: &InstallRow) -> serde_json::Value {
 /// dlc_installed.
 fn install_rows(state: &State, games: &[Game], installed: &HashMap<&str, (&str, bool)>,
     results: &[(String, String)], ask: bool) -> (Vec<serde_json::Value>, Vec<serde_json::Value>) {
-    let packages = state.packages.lock().unwrap().clone();
+    let packages = state.packages.lk().clone();
     let dups: Vec<Source> = games.iter().filter(|g| g.status == "duplicate").map(|g| g.src.clone()).collect();
     let (can, kept) = install_lists(&packages, &dups, installed, &|cid| dlc_installed(cid, results, ask));
     (can.iter().map(row_json).collect(), kept.iter().map(row_json).collect())
@@ -1139,7 +1311,7 @@ fn job_json(j: &crate::install::Job) -> serde_json::Value {
 /// GET /api/install.
 fn get_install(state: &State) -> Reply {
     let (current, queue, results) = crate::install::snapshot();
-    let games = state.games.lock().unwrap().clone();
+    let games = state.games.lk().clone();
     let (installable, kept) = install_rows(state, &games, &installed_map(&games), &results, true);
     reply(200, "application/json", serde_json::json!({
         "current": current.as_ref().map(job_json),
@@ -1175,10 +1347,10 @@ fn post_install(state: &State, body: &[u8]) -> Reply {
         Ok(p) => p,
         Err(r) => return r,
     };
-    let game = state.games.lock().unwrap().iter().find(|g| g.src.path == path).map(|g| g.src.clone());
+    let game = state.games.lk().iter().find(|g| g.src.path == path).map(|g| g.src.clone());
     let item = match game {
         Some(src) => crate::install::Item::Game(src),
-        None => match state.packages.lock().unwrap().iter().find(|p| p.path == path) {
+        None => match state.packages.lk().iter().find(|p| p.path == path) {
             Some(p) => crate::install::Item::Pkg(p.clone()),
             None => return reply(404, "text/plain", "not a game or package of the last scan"),
         },
@@ -1207,7 +1379,7 @@ fn delete_source(state: &State, body: &[u8]) -> Reply {
     if current.iter().chain(&queue).any(|j| j.id == id) {
         return reply(409, "text/plain", "the package is queued or installing");
     }
-    let games = state.games.lock().unwrap().clone();
+    let games = state.games.lk().clone();
     let (_, kept) = install_rows(state, &games, &installed_map(&games), &results, true);
     let Some(row) = kept.iter().find(|r| r["path"] == *id) else {
         log!("install: delete of {} refused: not a .pkg of an installed title", path.display());
@@ -1221,8 +1393,8 @@ fn delete_source(state: &State, body: &[u8]) -> Reply {
         return reply(409, "text/plain", "the title is not installed");
     }
     let roots = {
-        let settings = state.settings.lock().unwrap();
-        if settings.scan_paths.is_empty() { storage::default_scan_roots() } else { settings.scan_paths.clone() }
+        let settings = state.settings.lk();
+        storage::owned_roots(&settings.scan_paths)
     };
     let src = Source { path: path.clone(), kind: Kind::Pkg, title_id: tid.clone(), title_name: String::new(),
         version: String::new(), drive: String::new(), size: 0, backport: None, image: None };
@@ -1235,8 +1407,8 @@ fn delete_source(state: &State, body: &[u8]) -> Reply {
         return reply(500, "text/plain", e.to_string());
     }
     log!("{tid}: deleted the installed .pkg {}", path.display());
-    state.games.lock().unwrap().retain(|g| g.src.path != path);
-    state.packages.lock().unwrap().retain(|p| p.path != path);
+    state.games.lk().retain(|g| g.src.path != path);
+    state.packages.lk().retain(|p| p.path != path);
     state.wake();
     no_content()
 }
@@ -1246,7 +1418,7 @@ fn rebuild(state: &State, tid: &str) -> Reply {
         return not_found();
     }
     log!("{tid}: rebuild requested");
-    state.forced.lock().unwrap().insert(tid.to_string());
+    state.forced.lk().insert(tid.to_string());
     state.wake();
     no_content()
 }
@@ -1361,12 +1533,72 @@ pub(crate) fn safe_delete_source(src: &Source, roots: &[String]) -> Result<(), &
     }
 }
 
+/// What a file change must not touch: the library's sources and mounted folders, image mounts and
+/// their images, a queued or running .pkg install.
+fn files_guard(state: &State, resolve: bool) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = state.games.lk().iter().filter(|g| g.status != "duplicate")
+        .flat_map(|g| [g.src.path.clone(), g.src.origin().to_path_buf()]).collect();
+    v.extend(crate::image::mounts().into_iter().flat_map(|(mp, image)| [mp, image]));
+    let (current, queue, _) = crate::install::snapshot();
+    v.extend(current.iter().chain(&queue).map(|j| PathBuf::from(&j.id)));
+    // The caches hold game-written files and are mounted for the titles; the saved copy is what elfldr loads, with its bundle.
+    v.extend([crate::cache::CACHES, crate::installed::MARKERS, crate::SELF_COPY, crate::BUNDLE].map(PathBuf::from));
+    // files.rs compares paths as text: each also as resolved, so a link above one does not hide it.
+    // Not for the listing, which only compares names (and canonicalizing every path per call is slow).
+    if !resolve {
+        return v;
+    }
+    let real: Vec<PathBuf> = v.iter().filter_map(|p| p.canonicalize().ok()).filter(|r| !v.contains(r)).collect();
+    v.extend(real);
+    v
+}
+
+/// A files.rs answer: 200 with the JSON (or 204 when empty), else its code and message.
+fn files_reply(r: Result<String, crate::files::Fail>) -> Reply {
+    match r {
+        Ok(s) if s.is_empty() => no_content(),
+        Ok(s) => reply(200, "application/json", s),
+        Err((code, msg)) => reply(code, "text/plain", msg),
+    }
+}
+
+/// The JSON body of a files request, or its 400.
+fn files_body(body: &[u8]) -> Result<serde_json::Value, Reply> {
+    serde_json::from_slice(body).map_err(|_| reply(400, "text/plain", "body: expected JSON"))
+}
+
+/// POST /api/files/job, body = {"op": "copy|move|unpack|delete", "from": path, "to": path, "replace": bool}.
+fn files_job(state: &Arc<State>, body: &[u8]) -> Reply {
+    let b = match files_body(body) {
+        Ok(b) => b,
+        Err(r) => return r,
+    };
+    let field = |k: &str| b[k].as_str().unwrap_or_default().to_string();
+    let replace = b["replace"].as_bool().unwrap_or(false);
+    let st = state.clone();
+    files_reply(crate::files::start(&field("op"), &field("from"), &field("to"), replace, &files_guard(state, true), move || st.wake()).map(|_| String::new()))
+}
+
+/// POST /api/files/rename, body = {"path": path, "name": new name}.
+fn files_rename(state: &Arc<State>, body: &[u8]) -> Reply {
+    let b = match files_body(body) {
+        Ok(b) => b,
+        Err(r) => return r,
+    };
+    let field = |k: &str| b[k].as_str().unwrap_or_default().to_string();
+    let r = crate::files::rename(&field("path"), &field("name"), &files_guard(state, true));
+    if r.is_ok() {
+        state.wake();
+    }
+    files_reply(r.map(|_| String::new()))
+}
+
 /// Starts a ready library title, as its home screen tile does.
 fn launch(state: &State, tid: &str) -> Reply {
     if !crate::scan::valid_tid(tid) {
         return not_found();
     }
-    let status = state.games.lock().unwrap().iter()
+    let status = state.games.lk().iter()
         .find(|g| g.src.title_id == tid && g.status != "duplicate").map(|g| g.status);
     let Some(status) = status else { return not_found() };
     if state.paused() {
@@ -1434,7 +1666,7 @@ fn close(state: &State, tid: &str) -> Reply {
     if !crate::scan::valid_tid(tid) || state.source(tid).is_none() {
         return not_found();
     }
-    if !state.running.lock().unwrap().contains(tid) {
+    if !state.running.lk().contains(tid) {
         return reply(409, "text/plain", "the game is not running");
     }
     match sys::close_app(tid) {
@@ -1464,10 +1696,10 @@ fn lock_title<'a>(state: &'a State, tid: &str) -> Result<(std::sync::MutexGuard<
 /// lock_title without taking `work` (the caller holds it).
 fn check_title(state: &State, tid: &str) -> Result<Source, Fail> {
     let Some(src) = state.source(tid) else { return Err(fail(404, libc::ENOENT, "not found")) };
-    if state.paused() || state.running.lock().unwrap().contains(tid) {
+    if state.paused() || state.running.lk().contains(tid) {
         return Err(fail(409, libc::EBUSY, "a game is running"));
     }
-    if state.games.lock().unwrap().iter().any(|g| g.src.title_id == tid && matches!(g.status, "building" | "checking")) {
+    if state.games.lk().iter().any(|g| g.src.title_id == tid && matches!(g.status, "building" | "checking")) {
         return Err(fail(409, libc::EBUSY, "the game is being built"));
     }
     Ok(src)
@@ -1475,7 +1707,7 @@ fn check_title(state: &State, tid: &str) -> Result<Source, Fail> {
 
 /// The duplicate row of `tid` whose source path is `path` (the bytes the UI sent).
 fn duplicate(state: &State, tid: &str, path: &[u8]) -> Option<Source> {
-    state.games.lock().unwrap().iter()
+    state.games.lk().iter()
         .find(|g| g.status == "duplicate" && g.src.title_id == tid && g.src.path.as_os_str().as_encoded_bytes() == path)
         .map(|g| g.src.clone())
 }
@@ -1493,8 +1725,8 @@ fn delete_duplicate(state: &State, tid: &str, dup: &Source) -> Reply {
         return reply(409, "text/plain", "the package is queued or installing; cancel it first");
     }
     let roots = {
-        let settings = state.settings.lock().unwrap();
-        if settings.scan_paths.is_empty() { storage::default_scan_roots() } else { settings.scan_paths.clone() }
+        let settings = state.settings.lk();
+        storage::owned_roots(&settings.scan_paths)
     };
     if let Err(reason) = safe_delete_source(dup, &roots) {
         log!("{tid}: delete rejected: duplicate {}: {reason}", dup.path.display());
@@ -1513,7 +1745,7 @@ fn delete_duplicate(state: &State, tid: &str, dup: &Source) -> Reply {
         return reply(500, "text/plain", e.to_string());
     }
     log!("{tid}: deleted the duplicate {}", dup.origin().display());
-    state.games.lock().unwrap().retain(|g| g.src.path != dup.path);
+    state.games.lk().retain(|g| g.src.path != dup.path);
     state.wake();
     no_content()
 }
@@ -1552,8 +1784,8 @@ fn delete(state: &State, tid: &str, body: &[u8]) -> Reply {
         return reply(409, "text/plain", "the package is queued or installing; cancel it first");
     }
     let roots = {
-        let settings = state.settings.lock().unwrap();
-        if settings.scan_paths.is_empty() { storage::default_scan_roots() } else { settings.scan_paths.clone() }
+        let settings = state.settings.lk();
+        storage::owned_roots(&settings.scan_paths)
     };
     if let Err(reason) = safe_delete_source(&src, &roots) {
         log!("{tid}: delete rejected {}: {reason}", src.origin().display());
@@ -1582,8 +1814,8 @@ fn delete(state: &State, tid: &str, body: &[u8]) -> Reply {
         // ponytail: the tile may stay; the next scan does not re-register a deleted source.
         log!("{tid}: uninstall {}: {e}", src.origin().display());
     }
-    state.titles.lock().unwrap().remove(tid);
-    state.games.lock().unwrap().retain(|g| g.src.path != src.path);
+    state.titles.lk().remove(tid);
+    state.games.lk().retain(|g| g.src.path != src.path);
     state.wake();
     let cache_dir = cache::dir(tid);
     if cache_dir.exists() {
@@ -1593,20 +1825,22 @@ fn delete(state: &State, tid: &str, body: &[u8]) -> Reply {
         }
     }
     log!("{tid}: deleted {}", src.origin().display());
-    if state.settings.lock().unwrap().notify {
+    if state.settings.lk().notify {
         sys::notify(&crate::i18n::deleted(crate::i18n::lang(), &src.title_name));
     }
     no_content()
 }
 
 /// /api/v1/manual/remove (`exclude` true) or add: Kraken Mount sees every folder in its scan roots,
-/// so removing a manual source means excluding it, adding one takes it off `exclude`. Idempotent.
+/// so removing a manual source means excluding it, adding one includes it again (set_excluded: also
+/// under an excluded folder). Idempotent.
 fn manual(state: &State, b: &Obj, exclude: bool) -> Result<serde_json::Value, Fail> {
     let path = str_field(b, "path")?;
     let Some(entry) = exclude_entry(path) else {
         return Err(fail(400, libc::EINVAL, "path: expected an absolute path"));
     };
-    let changed = change_settings(state, &format!("exclude {entry}"), |s| set_member(&mut s.exclude, &entry, exclude))
+    let what = format!("{} {entry}", if exclude { "exclude" } else { "include" });
+    let changed = change_settings(state, &what, |s| set_excluded(s, &entry, exclude))
         .map_err(save_fail)?;
     if changed {
         log!("{entry}: {} the excluded paths from the web API", if exclude { "added to" } else { "removed from" });
@@ -1630,7 +1864,7 @@ fn uninstall_keep(state: &State, tid: &str, expect: Option<&[u8]>) -> Result<ser
             return Err(fail(409, libc::EINVAL, "the source path is not absolute"));
         };
         change_settings(state, &format!("{tid}: exclude {entry}"), |s| set_member(&mut s.exclude, &entry, true)).map_err(save_fail)?;
-        state.games.lock().unwrap().retain(|g| g.src.path != dup.path);
+        state.games.lk().retain(|g| g.src.path != dup.path);
         log!("{tid}: hid the duplicate {}", dup.origin().display());
         return Ok(serde_json::json!({}));
     }
@@ -1667,7 +1901,7 @@ fn uninstall_keep(state: &State, tid: &str, expect: Option<&[u8]>) -> Result<ser
     // winner and registers the title again.
     // ponytail: only the listed copies; one still being copied (scan's `unstable`) is not known here.
     let mut entries = vec![entry];
-    let others: Vec<PathBuf> = state.games.lock().unwrap().iter()
+    let others: Vec<PathBuf> = state.games.lk().iter()
         .filter(|g| g.src.title_id == tid && g.src.path != src.path).map(|g| g.src.origin().to_path_buf()).collect();
     for p in &others {
         match exclude_entry(&p.to_string_lossy()) {
@@ -1700,8 +1934,8 @@ fn uninstall_keep(state: &State, tid: &str, expect: Option<&[u8]>) -> Result<ser
         return Err(fail(500, libc::EIO, msg));
     }
     register::forget(tid);
-    state.titles.lock().unwrap().remove(tid);
-    state.games.lock().unwrap().retain(|g| g.src.title_id != tid);
+    state.titles.lk().remove(tid);
+    state.games.lk().retain(|g| g.src.title_id != tid);
     state.wake();
     log!("{tid}: uninstalled from the web API, {path} kept and excluded");
     Ok(serde_json::json!({}))
@@ -1712,7 +1946,7 @@ fn uninstall_keep(state: &State, tid: &str, expect: Option<&[u8]>) -> Result<ser
 /// or installing, `safe_delete_source`), then the path leaves `exclude`. The title's cache stays (Purge).
 fn delete_hidden(state: &State, body: &[u8]) -> Reply {
     let Ok(path) = std::str::from_utf8(body) else { return reply(400, "text/plain", "path: expected UTF-8") };
-    if !state.settings.lock().unwrap().exclude.iter().any(|e| e == path) {
+    if !state.settings.lk().exclude.iter().any(|e| e == path) {
         return reply(404, "text/plain", "not hidden");
     }
     let Some(src) = crate::scan::read_source(Path::new(path)) else {
@@ -1723,7 +1957,7 @@ fn delete_hidden(state: &State, body: &[u8]) -> Reply {
     };
     let tid = src.title_id.clone();
     // As check_title: paused covers a game that is starting, before the watcher lists it as running.
-    if state.paused() || state.running.lock().unwrap().contains(&tid) {
+    if state.paused() || state.running.lk().contains(&tid) {
         return reply(409, "text/plain", "a game is running");
     }
     let (current, queue, _) = crate::install::snapshot();
@@ -1731,8 +1965,8 @@ fn delete_hidden(state: &State, body: &[u8]) -> Reply {
         return reply(409, "text/plain", "the package is queued or installing; cancel it first");
     }
     let roots = {
-        let settings = state.settings.lock().unwrap();
-        if settings.scan_paths.is_empty() { storage::default_scan_roots() } else { settings.scan_paths.clone() }
+        let settings = state.settings.lk();
+        storage::owned_roots(&settings.scan_paths)
     };
     if let Err(reason) = safe_delete_source(&src, &roots) {
         log!("{tid}: delete rejected: hidden {path}: {reason}");
@@ -1776,12 +2010,101 @@ fn delete_hidden(state: &State, body: &[u8]) -> Reply {
             log!("{tid}: uninstall after deleting the hidden {path}: {e}");
         }
         register::forget(&tid);
-        state.titles.lock().unwrap().remove(&tid);
+        state.titles.lk().remove(&tid);
     }
     if let Err(e) = change_settings(state, &format!("{tid}: unexclude {path}"), |s| set_member(&mut s.exclude, path, false)) {
         return reply(500, "text/plain", format!("deleted; still listed as hidden: {e}"));
     }
     no_content()
+}
+
+
+/// POST /api/files, body = a folder (empty = the scan roots that exist): the Scan rules listing
+/// (dump-forge list_dir), each entry with `excluded` and `included` (its own include entry overrides).
+/// ponytail: a link keeps its own path (the one the scan and `exclude` see), not its target's; a
+/// truncated listing is the first 10,000 the folder yields, sorted, not the first 10,000 by name.
+fn files(state: &State, body: &[u8]) -> Reply {
+    let Ok(path) = std::str::from_utf8(body) else { return reply(400, "text/plain", "path: expected UTF-8") };
+    let (exclude, include, roots) = {
+        let s = state.settings.lk();
+        (s.exclude.clone(), s.include.clone(), storage::scan_roots(&s.scan_paths))
+    };
+    let excluded = |p: &Path| crate::scan::excluded(p, &exclude, &include);
+    // `included`: the entry is an `include` entry that overrides an `exclude` entry above it (scanned
+    // now, skipped without that entry). An entry that changes nothing is not marked.
+    let included = |p: &Path| include.iter().any(|i| Path::new(i) == p) && !excluded(p) && {
+        let rest: Vec<String> = include.iter().filter(|i| Path::new(i.as_str()) != p).cloned().collect();
+        crate::scan::excluded(p, &exclude, &rest)
+    };
+    if path.is_empty() {
+        let entries: Vec<_> = roots.iter().filter(|r| Path::new(r).is_dir())
+            .map(|r| serde_json::json!({"name": r, "path": r, "dir": true, "size": null, "link": false,
+                "excluded": excluded(Path::new(r)), "included": included(Path::new(r))}))
+            .collect();
+        return reply(200, "application/json", serde_json::json!({"path": null, "parent": null, "entries": entries, "truncated": false}).to_string());
+    }
+    let Some(dir) = exclude_entry(path) else { return reply(400, "text/plain", "path: expected an absolute path") };
+    let dir = PathBuf::from(dir);
+    let read = match fs::read_dir(&dir) {
+        Ok(read) => read,
+        Err(e) => return reply(if e.kind() == std::io::ErrorKind::NotFound { 404 } else { 500 }, "text/plain", e.to_string()),
+    };
+    let (mut entries, mut truncated) = (Vec::new(), false);
+    for entry in read.flatten() {
+        let Ok(name) = entry.file_name().into_string() else { continue };
+        if entries.len() == crate::files::LIST_MAX {
+            truncated = true;
+            break;
+        }
+        let full = dir.join(&name);
+        let link = entry.file_type().is_ok_and(|t| t.is_symlink());
+        // A link: what it points at is a folder or has the size; a dangling one: the link itself.
+        let Ok(meta) = fs::metadata(&full).or_else(|_| entry.metadata()) else { continue };
+        entries.push((name, full, meta.is_dir(), meta.len(), link));
+    }
+    entries.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
+    let entries: Vec<_> = entries.into_iter().map(|(name, full, is_dir, len, link)| serde_json::json!({
+        "name": name, "path": full.to_string_lossy(), "dir": is_dir, "size": (!is_dir).then_some(len), "link": link,
+        "excluded": excluded(&full), "included": included(&full),
+    })).collect();
+    let parent = dir.parent().map(|p| p.to_string_lossy().into_owned());
+    reply(200, "application/json", serde_json::json!({"path": dir.to_string_lossy(), "parent": parent, "entries": entries,
+        "truncated": truncated}).to_string())
+}
+
+/// POST /api/scanpath `{path, on}` -> 204: adds or removes `path` in the scan paths (the Scan rules view).
+/// Edits the effective list (every default root when `scan_paths` is empty, so later drives stay scanned). 404 when an added path is not a
+/// folder, 409 when a remove would leave no root to show; idempotent.
+fn scanpath(state: &State, body: &[u8]) -> Reply {
+    let Ok(b) = serde_json::from_slice::<Obj>(body) else { return reply(400, "text/plain", "expected a JSON object") };
+    let (Some(path), Some(on)) = (b.get("path").and_then(|v| v.as_str()).and_then(exclude_entry), b.get("on").and_then(|v| v.as_bool())) else {
+        return reply(400, "text/plain", "expected {path: an absolute path, on: bool}");
+    };
+    if on && !Path::new(&path).is_dir() {
+        return reply(404, "text/plain", "not a folder");
+    }
+    let mut last = false;
+    let r = change_settings(state, &format!("scan path {path}"), |s| {
+        let mut list = storage::owned_roots(&s.scan_paths);
+        let changed = set_member(&mut list, &path, on);
+        // An empty list means the defaults again, so it is refused too.
+        if changed && !on && (list.is_empty() || !storage::scan_roots(&list).iter().any(|r| Path::new(r).is_dir())) {
+            last = true;
+            return false;
+        }
+        s.scan_paths = list;
+        changed
+    });
+    match r {
+        _ if last => reply(409, "text/plain", "the last scan path"),
+        Ok(changed) => {
+            if changed {
+                log!("{path}: {} the scan paths from the web UI", if on { "added to" } else { "removed from" });
+            }
+            no_content()
+        }
+        Err(e) => save_fail(e).text(),
+    }
 }
 
 /// POST /api/unhide, body = an `exclude` path: as /api/v1/manual/add; 404 when it was not excluded.
@@ -1862,7 +2185,7 @@ fn delete_backport_locked(state: &State, tid: &str, src: Source) -> Result<(), F
         return Err(fail(500, e.raw_os_error().unwrap_or(libc::EIO), e.to_string()));
     }
     state.update(&src.path, |g| g.src.backport = None);
-    state.forced.lock().unwrap().insert(tid.to_string());
+    state.forced.lk().insert(tid.to_string());
     state.wake();
     log!("{tid}: backport {} deleted; rebuild queued", bp.display());
     Ok(())
@@ -1871,7 +2194,7 @@ fn delete_backport_locked(state: &State, tid: &str, src: Source) -> Result<(), F
 /// POST /api/backports/delete-all: delete_backport per library title with one; failures as
 /// "<TID>: <reason>" lines.
 fn delete_backports(state: &State) -> Reply {
-    let tids: Vec<String> = state.games.lock().unwrap().iter()
+    let tids: Vec<String> = state.games.lk().iter()
         .filter(|g| g.status != "duplicate" && g.src.backport.is_some()).map(|g| g.src.title_id.clone()).collect();
     if tids.is_empty() {
         return reply(404, "text/plain", "no backport");
@@ -1962,8 +2285,8 @@ fn v1(state: &State, route: &str, body: &[u8]) -> Reply {
 
 /// Library titles (no duplicates) in SMP's games shape.
 fn v1_games(state: &State) -> serde_json::Value {
-    let games: Vec<Game> = state.games.lock().unwrap().iter().filter(|g| g.status != "duplicate").cloned().collect();
-    let overlay_off = state.settings.lock().unwrap().overlay_off.clone();
+    let games: Vec<Game> = state.games.lk().iter().filter(|g| g.status != "duplicate").cloned().collect();
+    let overlay_off = state.settings.lk().overlay_off.clone();
     let list: Vec<_> = games.iter().zip(presence(&games)).map(|(g, flags)| v1_game(g, flags, &overlay_off)).collect();
     serde_json::json!({"count": list.len(), "games": list})
 }
@@ -1971,9 +2294,9 @@ fn v1_games(state: &State) -> serde_json::Value {
 /// games/info: one library title's games entry, at the top level as SMP answers it (its `status` is
 /// then the API's 0); 404 ENOENT when the title is not in the library.
 fn v1_game_info(state: &State, tid: &str) -> Result<serde_json::Value, Fail> {
-    let game = state.games.lock().unwrap().iter().find(|g| g.src.title_id == tid && g.status != "duplicate").cloned();
+    let game = state.games.lk().iter().find(|g| g.src.title_id == tid && g.status != "duplicate").cloned();
     let Some(g) = game else { return Err(fail(404, libc::ENOENT, "title not in the library")) };
-    let overlay_off = state.settings.lock().unwrap().overlay_off.clone();
+    let overlay_off = state.settings.lk().overlay_off.clone();
     let flags = presence(std::slice::from_ref(&g))[0];
     Ok(v1_game(&g, flags, &overlay_off))
 }
@@ -2008,35 +2331,14 @@ extern "C" {
     fn km_usb_eject(path: *const libc::c_char, source: *const libc::c_char, fsid: u64, native_status: *mut i32) -> i32;
 }
 
-/// (mount point, source, fsid) of every mount. getfsstat into our own buffer: ps5/compat.c's
-/// getmntinfo shares one static buffer with the launch watcher's thread.
+/// (mount point, source without "<above>:", fsid) of every mount (register::mount_table).
 pub(crate) fn mount_table() -> std::io::Result<Vec<(String, String, u64)>> {
-    let mut extra = 8; // room for mounts added between the two calls
-    for _ in 0..4 {
-        let n = unsafe { libc::getfsstat(std::ptr::null_mut(), 0, libc::MNT_NOWAIT) };
-        if n < 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-        let mut buf: Vec<libc::statfs> = vec![unsafe { std::mem::zeroed() }; n as usize + extra];
-        let bytes = (buf.len() * std::mem::size_of::<libc::statfs>()) as libc::c_long;
-        let n = unsafe { libc::getfsstat(buf.as_mut_ptr(), bytes, libc::MNT_NOWAIT) };
-        if n < 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-        // A full buffer may be a cut table: the dependency checks need every mount.
-        if (n as usize) < buf.len() {
-            return Ok(buf[..n as usize].iter().map(mount_entry).collect());
-        }
-        extra *= 4;
-    }
-    Err(std::io::Error::other("the mount table kept growing"))
+    Ok(register::mount_table()?.into_iter().map(|(on, m)| (on, m.from, m.fsid)).collect())
 }
 
 fn mount_entry(fs: &libc::statfs) -> (String, String, u64) {
-    // SMP sm_usb_filesystem_id: the 8-byte fsid as one u64.
-    let fsid = unsafe { std::mem::transmute::<libc::fsid_t, u64>(fs.f_fsid) };
-    // Bounded: a name that fills its field has no NUL.
-    (crate::launch::c_field(&fs.f_mntonname), crate::launch::c_field(&fs.f_mntfromname), fsid)
+    let (on, m) = register::mnt_of(fs);
+    (on, m.from, m.fsid)
 }
 
 /// The mount exactly at `path`: Ok(None) when the path resolves to its parent FS (an unmounted
@@ -2085,6 +2387,16 @@ fn eject(state: &State, body: &[u8]) -> Reply {
     if state.paused() {
         return reply(409, "text/plain", "a game is running");
     }
+    // ponytail: any Files job refuses (its paths may be on any drive); a stuck job blocks eject until cancelled.
+    if crate::files::active() {
+        log!("eject {path} refused: a file job is running");
+        return reply(409, "text/plain", "a file job is running");
+    }
+    // Held to the end: no install from the drive is queued while it is released.
+    let Ok(_hold) = crate::install::hold_drive(&format!("{path}/")) else {
+        log!("eject {path} refused: an install from it is running or queued");
+        return reply(409, "text/plain", "an install is running");
+    };
     // ponytail: the drive's identity is taken now, not when the page was drawn; a drive swapped in
     // between is ejected. Harmless: it is only an unmount.
     // An unreadable table fails closed: the dependency checks below need it.
@@ -2186,7 +2498,8 @@ fn image(state: &State, tid: &str, names: &[&str]) -> Reply {
     dirs.push(Path::new("/user/appmeta").join(tid));
     for dir in &dirs {
         for name in names {
-            if let Ok(png) = crate::scan::read_capped(&dir.join(name), 32 << 20) {
+            let path = crate::scan::ci_path(dir, name);
+            if let Ok(png) = crate::scan::read_capped(&path, 32 << 20) {
                 return reply(200, "image/png", png);
             }
         }

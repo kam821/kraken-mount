@@ -868,7 +868,7 @@ button.close .icon { width: 1.3rem; height: 1.3rem; }
 .m-err { margin-top: var(--space-3); color: var(--danger); overflow-wrap: break-word; }
 .m-err:empty { display: none; }
 .m-row { margin: var(--space-4) 0 0; }
-#confirm { z-index: var(--z-dialog); }
+#confirm, #flpick { z-index: var(--z-dialog); }
 .dialog {
   width: 100%; max-width: 34rem; max-height: 100%; overflow: auto; padding: var(--space-6);
   border-radius: var(--radius-lg); background: var(--surface); border: 0; box-shadow: var(--shadow);
@@ -897,7 +897,7 @@ button.close .icon { width: 1.3rem; height: 1.3rem; }
 .row.col { display: block; }
 .row .lbl { font-size: 1.1rem; font-weight: 500; }
 .row .hint { display: block; margin-top: 0.15rem; font-size: 1.1rem; color: var(--muted); }
-.row textarea, .row input[type="number"], .row select {
+.row textarea, .row input[type="number"], .row select, .fltools input {
   font: inherit; color: var(--ink); background: var(--control); border: 1px solid transparent;
   border-radius: var(--radius-sm); padding: var(--space-2) var(--space-3);
 }
@@ -906,21 +906,21 @@ button.close .icon { width: 1.3rem; height: 1.3rem; }
 .row select { max-width: 30rem; min-width: 0; }
 .row select option { background: var(--surface); color: var(--ink); }
 /* Checkboxes drawn as iOS switches: a track and a sliding knob that contrasts with it in every theme. */
-.row input[type="checkbox"] {
+.row input[type="checkbox"], .bprow input[type="checkbox"] {
   -webkit-appearance: none; appearance: none; position: relative; flex: none; margin: 0;
   width: 3.2rem; height: 1.95rem; border: 0; border-radius: 1rem; background: var(--muted); cursor: pointer;
   -webkit-transition: background-color var(--dur) var(--ease-out); transition: background-color var(--dur) var(--ease-out);
 }
-.row input[type="checkbox"]:before {
+.row input[type="checkbox"]:before, .bprow input[type="checkbox"]:before {
   content: ""; position: absolute; top: 0.15rem; left: 0.15rem; width: 1.65rem; height: 1.65rem;
   border-radius: 50%; background: var(--surface);
   -webkit-transition: -webkit-transform var(--dur) var(--ease-out); transition: transform var(--dur) var(--ease-out);
 }
-.row input[type="checkbox"]:checked { background: var(--accent); }
-.row input[type="checkbox"]:checked:before { background: var(--accent-ink); -webkit-transform: translateX(1.25rem); transform: translateX(1.25rem); }
-.row input[type="checkbox"]:disabled { opacity: 0.5; cursor: default; }
-[dir="rtl"] .row input[type="checkbox"]:before { left: auto; right: 0.15rem; }
-[dir="rtl"] .row input[type="checkbox"]:checked:before { -webkit-transform: translateX(-1.25rem); transform: translateX(-1.25rem); }
+.row input[type="checkbox"]:checked, .bprow input[type="checkbox"]:checked { background: var(--accent); }
+.row input[type="checkbox"]:checked:before, .bprow input[type="checkbox"]:checked:before { background: var(--accent-ink); -webkit-transform: translateX(1.25rem); transform: translateX(1.25rem); }
+.row input[type="checkbox"]:disabled, .bprow input[type="checkbox"]:disabled { opacity: 0.5; cursor: default; }
+[dir="rtl"] .row input[type="checkbox"]:before, [dir="rtl"] .bprow input[type="checkbox"]:before { left: auto; right: 0.15rem; }
+[dir="rtl"] .row input[type="checkbox"]:checked:before, [dir="rtl"] .bprow input[type="checkbox"]:checked:before { -webkit-transform: translateX(-1.25rem); transform: translateX(-1.25rem); }
 /* Theme: a two-option segmented control. */
 .segmented { display: inline-flex; flex: none; padding: 0.2rem; border-radius: var(--radius); background: var(--control); }
 .segmented button { height: 2.2rem; padding: 0 var(--space-4); border: 0; background: transparent; color: var(--ink-2); }
@@ -945,8 +945,63 @@ button.swatch[aria-checked="true"] { border-color: transparent; box-shadow: none
 .bprow code { flex: 2 1 20rem; min-width: 0; color: var(--ink-2); font: 1.1rem var(--font-mono); overflow-wrap: anywhere; }
 .bprow .bpstate { flex: none; min-width: 11rem; text-align: center; padding: var(--space-1) var(--space-2); border-radius: var(--radius-sm); font-size: 1rem; font-weight: 600; background: var(--surface-2); color: var(--muted); }
 .bprow .bpstate.on { background: var(--ok-bg); color: var(--ok); }
+/* Scan rules: a switch before each name (green when scanned), a skipped row's name dimmed, its
+   state under the name; a folder's name is the button that opens it. */
+#srlist input[type="checkbox"]:checked { background: var(--ok); }
+#srlist input[type="checkbox"]:checked:before { background: var(--ok-bg); }
+#srlist .srskip .bpname b { color: var(--muted); }
+.bprow .bpname .srstate { display: block; font: 600 1rem var(--font-sans); }
+.bprow .bpname .srstate.off { color: var(--danger); }
+.bprow .bpname .srstate.on { color: var(--ok); }
+.bprow button.bpname { -webkit-box-orient: vertical; flex-direction: column; align-items: flex-start; height: auto;
+  min-height: 2.6rem; padding: var(--space-2) var(--space-3); text-align: start; white-space: normal; }
+.bprow button.bpname b { max-width: 100%; }
+.srcrumbs { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); font: 1.1rem var(--font-mono); color: var(--ink-2); }
+.srcrumbs button { font: inherit; }
+#rules .settings-top button { vertical-align: middle; }
 .bprow button { flex: none; }
-#bplist:empty, #hdlist:empty { display: none; }
+#bplist:empty, #hdlist:empty, #fllist:empty { display: none; }
+/* Files tab: the Folders tree beside a table (ps5-dump-forge's File explorer). */
+#files .settings { max-width: none; }
+.flhead { display: flex; align-items: center; gap: var(--space-3); color: var(--muted); font-size: 1.1rem; }
+.flwrap { display: flex; align-items: flex-start; gap: var(--space-4); }
+.flside { flex: none; width: 24rem; max-height: 72vh; overflow: auto; padding: var(--space-3); }
+.flside h3 { margin: 0 0 var(--space-2) var(--space-2); font-size: 1rem; font-weight: 500; color: var(--muted); }
+.flmain { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: var(--space-3); }
+.flmain .group { padding: 0; margin: 0; }
+.flmain .dstats, .flmain .bphint { margin: 0; }
+.fltn { display: flex; width: 100%; justify-content: flex-start; height: 2.2rem; padding-right: var(--space-2); background: transparent; font: 1.1rem var(--font-mono); }
+.fltn.cur { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.flnm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.flcrumbs { display: flex; flex: 1 1 auto; min-width: 0; flex-wrap: wrap; align-items: center; gap: var(--space-1); font: 1.1rem var(--font-mono); color: var(--ink-2); }
+.flcrumbs button { font: inherit; }
+.fltools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.fltools input { flex: 1 1 14rem; min-width: 0; }
+.flchips { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.flchips:empty { display: none; }
+.flchip { display: inline-flex; }
+.flhd { display: flex; padding: var(--space-2) var(--space-4); color: var(--muted); font-size: 1rem; }
+.flhd span:first-child { flex: 1 1 auto; }
+.flhd span:last-child { min-width: 9rem; margin-right: 13rem; text-align: end; }
+.flrow { position: relative; display: flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-3); border-top: 1px solid var(--line); }
+.flrow .flic { flex: none; display: inline-flex; }
+.flrow .flname { flex: 1 1 auto; min-width: 0; justify-content: flex-start; height: 2.6rem; background: transparent; font: 1.1rem var(--font-mono); }
+.flrow input.flname { background: var(--surface-2); border: 1px solid var(--accent); border-radius: var(--radius); padding: 0 var(--space-3); color: var(--ink); }
+.flrow .flsize { order: 1; flex: none; min-width: 9rem; text-align: end; color: var(--muted); font-size: 1rem; }
+.flrow .flacts { order: 2; flex: none; display: flex; justify-content: flex-end; gap: var(--space-1); min-width: 12rem; }
+.flrow .fla { padding: 0 var(--space-2); background: transparent; }
+.flrow .flsp { visibility: hidden; }
+.flrow.drop, .fltn.drop { background: var(--accent-soft); }
+.fltag { flex: none; padding: 0 var(--space-2); border-radius: var(--radius-sm); font: 600 0.9rem var(--font-mono); background: var(--surface-2); color: var(--muted); }
+.flmenu { position: absolute; top: 100%; right: var(--space-3); z-index: var(--z-raised); display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-2); border-radius: var(--radius); background: var(--surface-2); box-shadow: var(--shadow); }
+.flmenu button { justify-content: flex-start; background: transparent; }
+.flpickd { max-width: 46rem; }
+.flpicklist { max-height: 40vh; overflow: auto; margin: var(--space-3) 0; padding: 0; }
+.flpicklist:empty { display: none; }
+.flpr { display: flex; width: 100%; justify-content: flex-start; background: transparent; }
+.flpickd .fltools, .flpickd .flchips { margin-bottom: var(--space-2); }
+@media (hover: hover) { .flrow:hover, .fltn:hover, .flpr:hover, .flmenu button:hover { background: var(--control-hover); } .fltn.cur:hover { background: var(--accent-soft); } }
+@media (max-width: 760px) { .flrow { flex-wrap: wrap; } .flrow .flname { flex-basis: 12rem; } .flrow .flacts { min-width: 0; } .flhd span:last-child { margin-right: 0; } .flwrap { display: block; } .flside { width: auto; max-height: 20rem; margin-bottom: var(--space-3); } }
 .bprow .hdkind { flex: none; min-width: 3.5rem; text-align: center; padding: var(--space-1) var(--space-2); border-radius: var(--radius-sm); font: 600 1rem var(--font-mono); background: var(--surface-2); color: var(--ink-2); }
 #hdlist code { flex-basis: 12rem; }
 /* Storage screen: one card per connected drive. */
@@ -1181,7 +1236,7 @@ html.kbd button.drive:focus, html.kbd .segmented button:focus, html.kbd button.s
 }
 html.kbd .rail .rail-item:focus .icon { color: var(--accent-ink); }
 html.kbd .seg-opt:focus .count, html.kbd .seg-opt[aria-pressed="true"]:focus .count { background: var(--accent-ink); color: var(--accent); }
-.search:focus, .row textarea:focus, .row input[type="number"]:focus, html.kbd .row select:focus { background-color: var(--accent-soft); border-color: transparent; }
+.search:focus, .row textarea:focus, .row input[type="number"]:focus, .fltools input:focus, html.kbd .row select:focus { background-color: var(--accent-soft); border-color: transparent; }
 html.kbd .row:focus-within { background: var(--accent-soft); border-radius: var(--radius-sm); }
 html.kbd .row:focus-within textarea:focus, html.kbd .row:focus-within input[type="number"]:focus,
 html.kbd .row:focus-within select:focus { background-color: var(--surface); }
@@ -1224,6 +1279,14 @@ html.kbd .sheet button.primary:focus { background: var(--accent); border-color: 
     <button class="seg-opt rail-item" role="tab" id="tab-hidden" aria-selected="false" aria-controls="hiddengames" data-view="hiddengames" type="button">
       <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3l18 18"/><path d="M10.6 5.1A10 10 0 0 1 12 5c5 0 8.5 4.5 9.5 7a12.6 12.6 0 0 1-2.8 3.9M6.3 6.3C4.3 7.7 3 9.7 2.5 12c1 2.5 4.5 7 9.5 7a9.7 9.7 0 0 0 5.2-1.5"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>
       <span class="rail-label" data-i18n="hiddenTab">Hidden</span>
+    </button>
+    <button class="seg-opt rail-item" role="tab" id="tab-rules" hidden aria-selected="false" aria-controls="rules" data-view="rules" type="button">
+      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2h8.5A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/></svg>
+      <span class="rail-label" data-i18n="rulesTab">Scan rules</span>
+    </button>
+    <button class="seg-opt rail-item" role="tab" id="tab-files" aria-selected="false" aria-controls="files" data-view="files" type="button">
+      <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2h8.5A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/></svg>
+      <span class="rail-label" data-i18n="filesTab">Files</span>
     </button>
     <button class="seg-opt rail-item" role="tab" id="tab-fan" aria-selected="false" aria-controls="fan" data-view="fan" type="button">
       <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="2"/><path d="M12 10c0-4 1-7 4-7s3 4-1.5 6M14 12c4 0 7 1 7 4s-4 3-6-1.5M12 14c0 4-1 7-4 7s-3-4 1.5-6M10 12c-4 0-7-1-7-4s4-3 6 1.5"/></svg>
@@ -1339,6 +1402,32 @@ html.kbd .sheet button.primary:focus { background: var(--accent); border-color: 
   </div>
 </section>
 
+<section id="rules" role="tabpanel" aria-labelledby="tab-rules" hidden>
+  <div class="settings">
+    <div class="settings-top">
+      <h2 data-i18n="rulesTab">Scan rules</h2>
+      <div>
+        <button class="small primary" id="srback" type="button">← Settings</button>
+        <button class="small primary" id="srdrives" type="button" data-i18n="srDrives" hidden>Browse drives</button>
+        <button class="small primary" id="sradd" type="button" data-i18n="srAddPath" hidden>Add as scan path</button>
+        <button class="small primary" id="srroots" type="button" hidden>
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/></svg>
+          <span data-i18n="srRoots">Main folders</span></button>
+        <button class="small primary" id="srup" type="button" hidden>
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="M6 11l6-6 6 6"/></svg>
+          <span data-i18n="srUp">Up</span></button>
+      </div>
+    </div>
+    <p class="bphint" data-i18n="srHint">The main folders are the scan paths: the scan looks in each and one folder below it. Open one to exclude what the scan skips, or include something back inside an excluded folder. Browse drives to add a folder as a scan path. The scan never goes below a drive like /mnt/usb0.</p>
+    <div class="srcrumbs" id="srpath" dir="ltr"></div>
+    <p class="dstats" id="srcount" hidden></p>
+    <p class="msg err" id="srmsg" role="alert"></p>
+    <div class="group" id="srlist"></div>
+    <p class="dstats" id="srempty" hidden data-i18n="srEmpty">This folder is empty.</p>
+    <p class="dstats" id="srtrunc" hidden></p>
+  </div>
+</section>
+
 <section id="backports" role="tabpanel" aria-labelledby="tab-backports" hidden>
   <div class="settings">
     <div class="settings-top">
@@ -1357,6 +1446,51 @@ html.kbd .sheet button.primary:focus { background: var(--accent); border-color: 
     <div class="settings-top"><h2 data-i18n="storage">Storage</h2></div>
     <div id="drivelist"></div>
     <p class="settings-info" id="scache"></p>
+  </div>
+</section>
+
+<section id="files" role="tabpanel" aria-labelledby="tab-files" hidden>
+  <div class="settings">
+    <div class="settings-top">
+      <h2 data-i18n="filesTab">Files</h2>
+      <div class="flhead"><span id="flfree"></span><button class="small" id="flrefresh" type="button"><span data-i18n="flRefresh">Refresh</span></button></div>
+    </div>
+    <p class="msg err" id="flmsg" role="alert"></p>
+    <section class="group ijob" id="fljob" aria-label="File job" hidden>
+      <div class="ijob-head">
+        <div class="bpname"><b id="fljname"></b><span id="fljsub"></span></div>
+        <span class="ijob-phase" id="fljphase"></span>
+        <button class="small danger" type="button" id="fljcancel" data-i18n="flStop">Stop</button>
+      </div>
+      <div class="meter ibar"><i id="fljfill"></i></div>
+      <div class="ijob-nums"><span id="fljnums"></span><span id="fljpct"></span></div>
+    </section>
+    <div class="flwrap">
+      <div class="group flside" id="fltree" role="group" aria-label="Folders" data-i18n-aria="flFolders">
+        <h3 data-i18n="flFolders">Folders</h3>
+        <div id="fltreelist"></div>
+      </div>
+      <div class="flmain" id="flmain">
+        <div class="fltools">
+          <button class="small" id="flup" type="button"><span data-i18n="flUp">Up</span></button>
+          <div class="flcrumbs" id="flpath" dir="ltr"></div>
+          <button class="small" id="flbm" type="button"></button>
+          <button class="small primary" id="flmk" data-fl="mk:" type="button" hidden><span data-i18n="flMkdir">New folder</span></button>
+        </div>
+        <div class="flchips" id="flchips"></div>
+        <div class="fltools">
+          <input type="text" id="flfilter" autocomplete="off" autocapitalize="off" spellcheck="false" data-i18n-ph="flFilter" placeholder="Filter by name" data-i18n-aria="flFilter" aria-label="Filter by name">
+          <span class="dstats" id="flcount"></span>
+        </div>
+        <p class="dstats" id="fltrunc" hidden></p>
+        <p class="bphint" id="flmounted" data-i18n="flMountedNote" hidden>Mounted entries (held by Kraken Mount or ShadowMount+) cannot be renamed, moved or deleted.</p>
+        <div class="group">
+          <div class="flhd"><span data-i18n="flName">Name</span><span data-i18n="flSize">Size</span></div>
+          <div id="fllist"></div>
+        </div>
+        <p class="dstats" id="flempty" hidden data-i18n="flEmpty">This folder is empty.</p>
+      </div>
+    </div>
   </div>
 </section>
 
@@ -1471,8 +1605,12 @@ html.kbd .sheet button.primary:focus { background: var(--accent); border-color: 
     <label class="row col"><span class="lbl" data-i18n="scanPaths">Scan paths</span>
       <span class="hint" data-i18n="scanPathsHint">One per line. Empty = default roots (/data/homebrew, /data/etaHEN/games, each drive's homebrew, etaHEN/games and root).</span>
       <textarea id="f_scanpath" spellcheck="false"></textarea></label>
+    <div class="row"><span><span class="lbl" data-i18n="rulesTab">Scan rules</span>
+      <span class="hint" data-i18n="scanRulesHint">Scan paths, and what the scan skips or brings back inside them.</span></span>
+      <button class="small primary" id="scanrulesedit" type="button" data-i18n="scanRulesEdit">Edit</button></div>
     <label class="row"><span class="lbl" data-i18n="scanInterval">Scan interval, seconds (1-3600)</span><input type="number" id="f_scan_interval_seconds" min="1" max="3600"></label>
     <label class="row"><span class="lbl" data-i18n="stabilityWait">Wait for a copy to finish, seconds (0-3600, 0 = off)</span><input type="number" id="f_stability_wait_seconds" min="0" max="3600"></label>
+    <label class="row"><span class="lbl" data-i18n="scanDepth">Scan depth, folder levels below a scan root (1-5)</span><input type="number" id="f_scan_depth" min="1" max="5"></label>
     <label class="row"><span class="lbl" data-i18n="autoRemoveMissing">Remove a game from the home screen when its source is missing</span><input type="checkbox" id="f_auto_remove_missing"></label>
     <label class="row"><span class="lbl" data-i18n="autoRemoveDelay">Remove after missing for, seconds (1-86400)</span><input type="number" id="f_auto_remove_delay_seconds" min="1" max="86400"></label>
     <label class="row"><span class="lbl" data-i18n="lowSpaceGb">Low space warning, GB</span><input type="number" id="f_low_space_gb" min="0"></label>
@@ -1494,6 +1632,11 @@ html.kbd .sheet button.primary:focus { background: var(--accent); border-color: 
     <label class="row"><span><span class="lbl" data-i18n="idel">Delete the .pkg after it installs</span>
       <span class="hint" data-i18n="idelSame">Same switch as on the Install screen.</span></span>
       <input type="checkbox" id="f_install_delete_source"></label>
+  </section>
+  <section class="group" aria-labelledby="g-web">
+    <h3 id="g-web" data-i18n="gWeb">Web UI access</h3>
+    <label class="row col"><span class="hint" data-i18n="webUiHint">Who can open this page (port 8097). Applies at the next start of Kraken Mount. Console only locks out every other device, this browser too if it is not on the console: undo it in the console's own browser.</span>
+      <select id="f_web_ui"><option value="all" data-i18n="webAll">All devices</option><option value="loopback" data-i18n="webLoop">Console only (127.0.0.1)</option></select></label>
   </section>
   <section class="group" aria-labelledby="g-notify">
     <h3 id="g-notify" data-i18n="gNotify">Notifications &amp; log</h3>
@@ -1571,19 +1714,29 @@ html.kbd .sheet button.primary:focus { background: var(--accent); border-color: 
     </div>
   </div>
 </div>
+<div class="scrim" id="flpick" hidden>
+  <div class="dialog flpickd" role="dialog" aria-modal="true" aria-labelledby="flpicktitle">
+    <h2 id="flpicktitle"></h2>
+    <div class="fltools"><div class="flcrumbs" id="flpickpath" dir="ltr"></div><button class="small" id="flpickbm" type="button"></button></div>
+    <div class="flchips" id="flpickchips"></div>
+    <div class="group flpicklist" id="flpicklist"></div>
+    <p class="msg err" id="flpickmsg" role="alert"></p>
+    <div class="btns">
+      <button id="flpickno" type="button" data-i18n="cancel">Cancel</button>
+      <button id="flpickok" class="primary" type="button" data-i18n="flChoose">Choose this folder</button>
+    </div>
+  </div>
+</div>
 <script>
 'use strict';
-// AppCache serves the cached page first and fetches a newer one (another build) in the background:
-// show that one now, not only on the next open.
-// Not under an open game sheet or confirmation: it waits for them to close.
+// A newer AppCache build shows at once, but not under an open sheet or confirmation.
 function reloadWhenIdle() {
   if (modalOpen() || !$('confirm').hidden) { setTimeout(reloadWhenIdle, 2000); return; }
   location.reload();
 }
 if (window.applicationCache) window.applicationCache.addEventListener('updateready', reloadWhenIdle);
-// The focus highlight (html.kbd) shows only after a navigation key (arrows, Tab, Escape); a mouse click
-// or a tap hides it. Never on a PlayStation: its D-pad drives the browser's own cursor, not the focus,
-// so a clicked control would light up again on the next D-pad press.
+// Focus ring (html.kbd) only after a navigation key. Never on a PlayStation: its D-pad drives a
+// cursor, so a clicked control would light up again on the next press.
 (function () {
   var h = document.documentElement;
   if (/PlayStation (?:4|5)\b/i.test(navigator.userAgent || '')) return;
@@ -1596,11 +1749,9 @@ if (window.applicationCache) window.applicationCache.addEventListener('updaterea
 })();
 var $ = function (id) { return document.getElementById(id); };
 
-// ---- i18n: English is the source and the fallback; t(key, args) fills {name} from args ----
-// Stays as it is in every language: Kraken Mount, paths, file names, title ids, versions,
-// L2/R2, PKG/LZ4/ZSTD, ampr-emu-ng, GB/MB, the scheme names Abyss/Ember/Moss.
-// A key missing in a language falls back to `en`.
-// To add a translation: fill its object below with the same keys (all keys are in `en`).
+// ---- i18n: `en` is the source and the fallback; t(key, args) fills {name} from args ----
+// Never translated: Kraken Mount, paths, title ids, versions, L2/R2, PKG/LZ4/ZSTD, ampr-emu-ng, GB/MB, scheme names.
+// Every language has the same keys as `en`.
 var MSG = {
   en: {
     // Header, tabs, banners
@@ -1689,6 +1840,7 @@ var MSG = {
     backports: 'Apply backports',
     scanInterval: 'Scan interval, seconds (1-3600)',
     stabilityWait: 'Wait for a copy to finish, seconds (0-3600, 0 = off)',
+    scanDepth: 'Scan depth, folder levels below a scan root (1-5)',
     autoRemoveMissing: 'Remove a game from the home screen when its source is missing',
     scanOff: 'Disable scanning',
     scanOffHint: 'Until Kraken Mount restarts. No new games are added, the ones already on the home screen stay. If a USB game does not start after rest mode or a USB replug, turn scanning back on.',
@@ -1712,8 +1864,28 @@ var MSG = {
     hdNone: 'No hidden games. Hide one from its game sheet.',
     hdAllTitle: 'Unhide all games?', hdAllText: '{n} hidden entries go back into the scan, including folders excluded by hand in config.toml. Their games return to the home screen.',
     hdLoadFailed: 'Could not load hidden games: {error}', hdUnhideFailed: 'Could not unhide: {error}',
+    rulesTab: 'Scan rules', srRoots: 'Main folders', srUp: 'Up', srOpen: 'Open',
+    srScan: 'Scan', srExcluded: 'Skipped by the scan', srIncluded: 'Included back',
+    srHint: 'The main folders are the scan paths: the scan looks in each and one folder below it. Open one and switch off what the scan should skip, or switch something back on inside a skipped folder. Browse drives to add a folder as a scan path. The scan never goes below a drive like /mnt/usb0.',
+    srEmpty: 'This folder is empty.', srTruncated: 'Only the first {n} entries are shown.', srCount: '{n} of {total} excluded here',
+    srLoadFailed: 'Could not open the folder: {error}', srSetFailed: 'Could not change it: {error}',
+    scanRulesHint: 'Scan paths, and what the scan skips or brings back inside them.', scanRulesEdit: 'Edit', srDrives: 'Browse drives', srAddPath: 'Add as scan path', srRemovePath: 'Remove scan path',
+    filesTab: 'Files', flRoots: 'Drives', flUp: 'Up', flOpen: 'Open', flMkdir: 'New folder', flNewName: 'New folder', flRefresh: 'Refresh',
+    flFolders: 'Folders', flFilter: 'Filter by name', flCount: '{d} folders, {f} files', flName: 'Name', flSize: 'Size', flLink: 'link', flMounted: 'mounted',
+    flMountedNote: 'Mounted entries (held by Kraken Mount or ShadowMount+) cannot be renamed, moved or deleted.',
+    flBmOn: 'Bookmark this folder', flBmOff: 'Remove the bookmark', flBmRemove: 'Remove bookmark {name}', flRename: 'Rename', flMoveTo: 'Move to', flCopyTo: 'Copy to', flMore: 'More',
+    flUnpack: 'Unpack', flInstall: 'Install', flDelete: 'Delete', flStop: 'Stop',
+    flPickmove: 'Move {name} to', flPickcopy: 'Copy {name} to', flPickunpack: 'Unpack {name} to', flParent: 'Parent folder', flChoose: 'Choose this folder',
+    flReplaceTitle: 'Replace {name}?', flReplaceText: '{name} already exists in {dir}. It is replaced; a folder is merged into the existing one.', flReplace: 'Replace',
+    flNameBad: "A name can't be empty, hold / or be . or ..", flSame: 'It is already there.',
+    flEmpty: 'This folder is empty.', flTruncated: 'Only the first {n} entries are shown.', flFree: '{free} free of {total}',
+    flLoadFailed: 'Could not open the folder: {error}', flFailed: 'Could not do it: {error}',
+    flDelTitle: 'Delete {name}?', flDelText: '{path} is deleted for good, with everything in it.',
+    flJobcopy: 'Copying', flJobmove: 'Moving', flJobunpack: 'Unpacking', flJobdelete: 'Deleting',
+    flStateDone: 'Done', flStateCancelled: 'Stopped', flStateError: 'Failed', flFiles: '{done} of {total} files',
     gAppearance: 'Appearance', uiTheme: 'Theme', themeDark: 'Dark', themeLight: 'Light', uiScheme: 'Color scheme',
     gLibrary: 'Library & scan', gEmu: 'Emulators',
+    gWeb: "Web UI access", webUiHint: "Who can open this page (port 8097). Applies at the next start of Kraken Mount. Console only locks out every other device, this browser too if it is not on the console: undo it in the console's own browser.", webAll: "All devices", webLoop: "Console only (127.0.0.1)",
     gNotify: 'Notifications & log', gMaint: 'Maintenance', expandMenu: 'Expand menu', collapseMenu: 'Collapse menu',
     hideTitle: 'Hide {name}?', hideText: 'It leaves the home screen and the library. Its files stay at {path}; Unhide it from the Hidden screen.',
     backportsTab: 'Backports', bpDeleteAll: 'Delete all', bpNone: 'No backports found.',
@@ -1877,6 +2049,7 @@ var MSG = {
     backports: 'Применять бэкпорты',
     scanInterval: 'Интервал сканирования, секунды (1-3600)',
     stabilityWait: 'Ждать окончания копирования, секунды (0-3600, 0 = выкл.)',
+    scanDepth: 'Глубина поиска, уровней папок ниже корня сканирования (1-5)',
     autoRemoveMissing: 'Убирать игру с главного экрана, если её источник пропал',
     scanOff: 'Отключить сканирование',
     scanOffHint: 'До перезапуска Kraken Mount. Новые игры не добавляются, игры на главном экране остаются. Если после режима покоя или переподключения USB игра с USB не запускается, снова включите сканирование.',
@@ -1900,8 +2073,28 @@ var MSG = {
     hdNone: 'Скрытых игр нет. Скрыть игру можно в её карточке.',
     hdAllTitle: 'Вернуть все игры?', hdAllText: 'Скрытые записи ({n}) снова попадут в сканирование, включая папки, исключённые вручную в config.toml. Их игры вернутся на главный экран.',
     hdLoadFailed: 'Не удалось загрузить скрытые игры: {error}', hdUnhideFailed: 'Не удалось вернуть: {error}',
+    rulesTab: 'Правила сканирования', srRoots: 'Основные папки', srUp: 'Вверх', srOpen: 'Открыть',
+    srScan: 'Сканировать', srExcluded: 'Пропускается сканированием', srIncluded: 'Снова включено',
+    srHint: 'Основные папки — это пути сканирования: сканирование смотрит в каждую и на один уровень ниже. Откройте папку и выключите то, что сканирование должно пропускать, или снова включите что-то внутри пропущенной папки. Через «Обзор дисков» можно добавить папку как путь сканирования. Ниже диска вроде /mnt/usb0 сканирование не заходит.',
+    srEmpty: 'Папка пуста.', srTruncated: 'Показаны только первые {n} элементов.', srCount: 'Здесь исключено: {n} из {total}',
+    srLoadFailed: 'Не удалось открыть папку: {error}', srSetFailed: 'Не удалось изменить: {error}',
+    scanRulesHint: 'Пути сканирования и то, что сканирование пропускает или возвращает внутри них.', scanRulesEdit: 'Изменить', srDrives: 'Обзор дисков', srAddPath: 'Добавить как путь сканирования', srRemovePath: 'Убрать путь сканирования',
+    filesTab: 'Файлы', flRoots: 'Накопители', flUp: 'Вверх', flOpen: 'Открыть', flMkdir: 'Новая папка', flNewName: 'Новая папка', flRefresh: 'Обновить',
+    flFolders: 'Папки', flFilter: 'Фильтр по имени', flCount: 'Папок: {d}, файлов: {f}', flName: 'Имя', flSize: 'Размер', flLink: 'ссылка', flMounted: 'смонтировано',
+    flMountedNote: 'Смонтированные записи (занятые Kraken Mount или ShadowMount+) нельзя переименовать, переместить или удалить.',
+    flBmOn: 'Добавить папку в закладки', flBmOff: 'Убрать закладку', flBmRemove: 'Убрать закладку {name}', flRename: 'Переименовать', flMoveTo: 'Переместить в', flCopyTo: 'Копировать в', flMore: 'Ещё',
+    flUnpack: 'Распаковать', flInstall: 'Установить', flDelete: 'Удалить', flStop: 'Остановить',
+    flPickmove: 'Переместить {name} в', flPickcopy: 'Копировать {name} в', flPickunpack: 'Распаковать {name} в', flParent: 'Родительская папка', flChoose: 'Выбрать эту папку',
+    flReplaceTitle: 'Заменить {name}?', flReplaceText: '{name} уже есть в {dir}. Он будет заменён; папка сольётся с существующей.', flReplace: 'Заменить',
+    flNameBad: 'Имя не может быть пустым, содержать / или быть . или ..', flSame: 'Он уже здесь.',
+    flEmpty: 'Папка пуста.', flTruncated: 'Показаны только первые {n} элементов.', flFree: 'Свободно {free} из {total}',
+    flLoadFailed: 'Не удалось открыть папку: {error}', flFailed: 'Не удалось выполнить: {error}',
+    flDelTitle: 'Удалить {name}?', flDelText: '{path} будет удалено навсегда вместе со всем содержимым.',
+    flJobcopy: 'Копирование', flJobmove: 'Перемещение', flJobunpack: 'Распаковка', flJobdelete: 'Удаление',
+    flStateDone: 'Готово', flStateCancelled: 'Остановлено', flStateError: 'Ошибка', flFiles: '{done} из {total} файлов',
     gAppearance: 'Оформление', uiTheme: 'Тема', themeDark: 'Тёмная', themeLight: 'Светлая', uiScheme: 'Цветовая схема',
     gLibrary: 'Библиотека и сканирование', gEmu: 'Эмуляторы',
+    gWeb: "Доступ к веб-интерфейсу", webUiHint: "Кто может открыть эту страницу (порт 8097). Действует после следующего запуска Kraken Mount. «Только консоль» закрывает доступ всем остальным устройствам, в том числе этому браузеру, если он не на консоли: отменяется в браузере самой консоли.", webAll: "Все устройства", webLoop: "Только консоль (127.0.0.1)",
     gNotify: 'Уведомления и журнал', gMaint: 'Обслуживание', expandMenu: 'Развернуть меню', collapseMenu: 'Свернуть меню',
     hideTitle: 'Скрыть {name}?', hideText: 'Игра пропадёт с главного экрана и из библиотеки. Её файлы останутся в {path}; вернуть её можно в разделе «Скрытые».',
     backportsTab: 'Бэкпорты', bpDeleteAll: 'Удалить все', bpNone: 'Бэкпорты не найдены.',
@@ -2100,6 +2293,7 @@ var MSG = {
     backports: '应用向下移植',
     scanInterval: '扫描间隔，秒 (1-3600)',
     stabilityWait: '等待复制完成，秒 (0-3600，0 = 关闭)',
+    scanDepth: '扫描深度，扫描根目录下的文件夹层数 (1-5)',
     autoRemoveMissing: '来源缺失时从主屏幕移除游戏',
     scanOff: '停用扫描',
     scanOffHint: '直到 Kraken Mount 重启。不会添加新游戏，主屏幕上已有的游戏保留。从待机模式恢复或重新插入 USB 后，如果 USB 上的游戏无法启动，请重新开启扫描。',
@@ -2123,8 +2317,28 @@ var MSG = {
     hdNone: '没有已隐藏的游戏。可在游戏详情中隐藏游戏。',
     hdAllTitle: '取消隐藏所有游戏？', hdAllText: '{n} 个已隐藏的条目将重新参与扫描，包括在 config.toml 中手动排除的文件夹。这些游戏会回到主屏幕。',
     hdLoadFailed: '无法加载已隐藏的游戏：{error}', hdUnhideFailed: '无法取消隐藏：{error}',
+    rulesTab: '扫描规则', srRoots: '主文件夹', srUp: '上一级', srOpen: '打开',
+    srScan: '扫描', srExcluded: '扫描时跳过', srIncluded: '已重新包含',
+    srHint: '主文件夹就是扫描路径：扫描会查看每个主文件夹及其下一层文件夹。打开其中一个，关闭扫描要跳过的项目，或在已跳过的文件夹中重新打开某项。通过“浏览驱动器”可添加文件夹作为扫描路径。扫描不会深入像 /mnt/usb0 这样的驱动器根目录。',
+    srEmpty: '此文件夹为空。', srTruncated: '仅显示前 {n} 项。', srCount: '此处已排除 {n}/{total} 项',
+    srLoadFailed: '无法打开文件夹：{error}', srSetFailed: '无法更改：{error}',
+    scanRulesHint: '扫描路径，以及扫描在其中跳过或恢复的内容。', scanRulesEdit: '编辑', srDrives: '浏览驱动器', srAddPath: '添加为扫描路径', srRemovePath: '移除扫描路径',
+    filesTab: '文件', flRoots: '驱动器', flUp: '上级', flOpen: '打开', flMkdir: '新建文件夹', flNewName: '新建文件夹', flRefresh: '刷新',
+    flFolders: '文件夹', flFilter: '按名称筛选', flCount: '{d} 个文件夹，{f} 个文件', flName: '名称', flSize: '大小', flLink: '链接', flMounted: '已挂载',
+    flMountedNote: '已挂载的条目（被 Kraken Mount 或 ShadowMount+ 占用）无法重命名、移动或删除。',
+    flBmOn: '收藏此文件夹', flBmOff: '取消收藏', flBmRemove: '移除收藏 {name}', flRename: '重命名', flMoveTo: '移动到', flCopyTo: '复制到', flMore: '更多',
+    flUnpack: '解包', flInstall: '安装', flDelete: '删除', flStop: '停止',
+    flPickmove: '将 {name} 移动到', flPickcopy: '将 {name} 复制到', flPickunpack: '将 {name} 解包到', flParent: '上级文件夹', flChoose: '选择此文件夹',
+    flReplaceTitle: '替换 {name}？', flReplaceText: '{name} 已存在于 {dir}。文件将被替换；文件夹将合并到现有文件夹中。', flReplace: '替换',
+    flNameBad: '名称不能为空、不能包含 /，也不能是 . 或 ..', flSame: '它已经在那里了。',
+    flEmpty: '此文件夹为空。', flTruncated: '仅显示前 {n} 个条目。', flFree: '可用 {free}，共 {total}',
+    flLoadFailed: '无法打开文件夹：{error}', flFailed: '无法完成：{error}',
+    flDelTitle: '删除 {name}？', flDelText: '{path} 及其中的所有内容将被永久删除。',
+    flJobcopy: '正在复制', flJobmove: '正在移动', flJobunpack: '正在解包', flJobdelete: '正在删除',
+    flStateDone: '完成', flStateCancelled: '已停止', flStateError: '失败', flFiles: '{done}/{total} 个文件',
     gAppearance: '外观', uiTheme: '主题', themeDark: '深色', themeLight: '浅色', uiScheme: '配色方案',
     gLibrary: '游戏库与扫描', gEmu: '模拟器',
+    gWeb: "网页界面访问", webUiHint: "谁可以打开此页面（端口 8097）。下次启动 Kraken Mount 时生效。“仅主机”会把其他所有设备挡在外面，如果此浏览器不在主机上也会被挡住：可在主机自带的浏览器中撤销。", webAll: "所有设备", webLoop: "仅主机 (127.0.0.1)",
     gNotify: '通知与日志', gMaint: '维护', expandMenu: '展开菜单', collapseMenu: '收起菜单',
     hideTitle: '隐藏 {name}？', hideText: '它将从主屏幕和游戏库中移除。其文件仍保留在 {path}；可在“已隐藏”页面取消隐藏。',
     backportsTab: '向下移植', bpDeleteAll: '全部删除', bpNone: '未找到向下移植。',
@@ -2323,6 +2537,7 @@ var MSG = {
     backports: 'Backports anwenden',
     scanInterval: 'Scan-Intervall, Sekunden (1-3600)',
     stabilityWait: 'Auf Ende des Kopierens warten, Sekunden (0-3600, 0 = aus)',
+    scanDepth: 'Suchtiefe, Ordnerebenen unter einem Scan-Stammordner (1-5)',
     autoRemoveMissing: 'Spiel vom Startbildschirm entfernen, wenn seine Quelle fehlt',
     scanOff: 'Scan deaktivieren',
     scanOffHint: 'Bis Kraken Mount neu startet. Neue Spiele werden nicht hinzugefügt, Spiele auf dem Startbildschirm bleiben. Startet ein Spiel vom USB-Laufwerk nach dem Ruhemodus oder erneuten Anschließen nicht, den Scan wieder einschalten.',
@@ -2346,8 +2561,28 @@ var MSG = {
     hdNone: 'Keine ausgeblendeten Spiele. Blenden Sie ein Spiel in seiner Detailansicht aus.',
     hdAllTitle: 'Alle Spiele einblenden?', hdAllText: '{n} ausgeblendete Einträge kommen wieder in den Scan, auch von Hand in config.toml ausgeschlossene Ordner. Ihre Spiele erscheinen wieder auf dem Startbildschirm.',
     hdLoadFailed: 'Ausgeblendete Spiele konnten nicht geladen werden: {error}', hdUnhideFailed: 'Einblenden fehlgeschlagen: {error}',
+    rulesTab: 'Scan-Regeln', srRoots: 'Hauptordner', srUp: 'Nach oben', srOpen: 'Öffnen',
+    srScan: 'Scannen', srExcluded: 'Vom Scan übersprungen', srIncluded: 'Wieder eingeschlossen',
+    srHint: 'Die Hauptordner sind die Scan-Pfade: Der Scan sieht in jeden und eine Ordnerebene darunter. Öffne einen und schalte aus, was der Scan überspringen soll, oder schalte etwas in einem übersprungenen Ordner wieder ein. Über „Laufwerke durchsuchen“ fügst du einen Ordner als Scan-Pfad hinzu. Unter ein Laufwerk wie /mnt/usb0 geht der Scan nie.',
+    srEmpty: 'Dieser Ordner ist leer.', srTruncated: 'Nur die ersten {n} Einträge werden angezeigt.', srCount: '{n} von {total} hier ausgeschlossen',
+    srLoadFailed: 'Ordner konnte nicht geöffnet werden: {error}', srSetFailed: 'Änderung fehlgeschlagen: {error}',
+    scanRulesHint: 'Scan-Pfade und was der Scan darin überspringt oder zurückholt.', scanRulesEdit: 'Bearbeiten', srDrives: 'Laufwerke durchsuchen', srAddPath: 'Als Scan-Pfad hinzufügen', srRemovePath: 'Scan-Pfad entfernen',
+    filesTab: 'Dateien', flRoots: 'Laufwerke', flUp: 'Hoch', flOpen: 'Öffnen', flMkdir: 'Neuer Ordner', flNewName: 'Neuer Ordner', flRefresh: 'Aktualisieren',
+    flFolders: 'Ordner', flFilter: 'Nach Name filtern', flCount: '{d} Ordner, {f} Dateien', flName: 'Name', flSize: 'Größe', flLink: 'Link', flMounted: 'eingehängt',
+    flMountedNote: 'Eingehängte Einträge (von Kraken Mount oder ShadowMount+ belegt) können nicht umbenannt, verschoben oder gelöscht werden.',
+    flBmOn: 'Diesen Ordner merken', flBmOff: 'Lesezeichen entfernen', flBmRemove: 'Lesezeichen {name} entfernen', flRename: 'Umbenennen', flMoveTo: 'Verschieben nach', flCopyTo: 'Kopieren nach', flMore: 'Mehr',
+    flUnpack: 'Entpacken', flInstall: 'Installieren', flDelete: 'Löschen', flStop: 'Stopp',
+    flPickmove: '{name} verschieben nach', flPickcopy: '{name} kopieren nach', flPickunpack: '{name} entpacken nach', flParent: 'Übergeordneter Ordner', flChoose: 'Diesen Ordner wählen',
+    flReplaceTitle: '{name} ersetzen?', flReplaceText: '{name} existiert bereits in {dir}. Eine Datei wird ersetzt, ein Ordner mit dem vorhandenen zusammengeführt.', flReplace: 'Ersetzen',
+    flNameBad: 'Ein Name darf nicht leer sein, kein / enthalten und nicht . oder .. sein', flSame: 'Es ist schon dort.',
+    flEmpty: 'Dieser Ordner ist leer.', flTruncated: 'Nur die ersten {n} Einträge werden gezeigt.', flFree: '{free} frei von {total}',
+    flLoadFailed: 'Der Ordner kann nicht geöffnet werden: {error}', flFailed: 'Das ging nicht: {error}',
+    flDelTitle: '{name} löschen?', flDelText: '{path} wird mit allem darin endgültig gelöscht.',
+    flJobcopy: 'Kopieren', flJobmove: 'Verschieben', flJobunpack: 'Entpacken', flJobdelete: 'Löschen',
+    flStateDone: 'Fertig', flStateCancelled: 'Gestoppt', flStateError: 'Fehlgeschlagen', flFiles: '{done} von {total} Dateien',
     gAppearance: 'Darstellung', uiTheme: 'Design', themeDark: 'Dunkel', themeLight: 'Hell', uiScheme: 'Farbschema',
     gLibrary: 'Bibliothek & Scan', gEmu: 'Emulatoren',
+    gWeb: "Zugriff auf die Web-Oberfläche", webUiHint: "Wer diese Seite öffnen darf (Port 8097). Gilt ab dem nächsten Start von Kraken Mount. „Nur Konsole“ sperrt alle anderen Geräte aus, auch diesen Browser, wenn er nicht auf der Konsole läuft: im Browser der Konsole selbst rückgängig machen.", webAll: "Alle Geräte", webLoop: "Nur Konsole (127.0.0.1)",
     gNotify: 'Benachrichtigungen & Protokoll', gMaint: 'Wartung', expandMenu: 'Menü ausklappen', collapseMenu: 'Menü einklappen',
     hideTitle: '{name} ausblenden?', hideText: 'Es verschwindet vom Startbildschirm und aus der Bibliothek. Seine Dateien bleiben unter {path}; einblenden können Sie es im Bereich Ausgeblendet.',
     backportsTab: 'Backports', bpDeleteAll: 'Alle löschen', bpNone: 'Keine Backports gefunden.',
@@ -2546,6 +2781,7 @@ var MSG = {
     backports: 'Aplicar backports',
     scanInterval: 'Intervalo de escaneo, segundos (1-3600)',
     stabilityWait: 'Esperar a que termine la copia, segundos (0-3600, 0 = desactivado)',
+    scanDepth: 'Profundidad de búsqueda, niveles de carpetas bajo una raíz de escaneo (1-5)',
     autoRemoveMissing: 'Quitar un juego de la pantalla de inicio si falta su origen',
     scanOff: 'Desactivar el escaneo',
     scanOffHint: 'Hasta que Kraken Mount se reinicie. No se añaden juegos nuevos, los que ya están en la pantalla de inicio se quedan. Si un juego del USB no se inicia tras el modo de reposo o al reconectar el USB, vuelve a activar el escaneo.',
@@ -2569,8 +2805,28 @@ var MSG = {
     hdNone: 'No hay juegos ocultos. Oculta uno desde su ficha.',
     hdAllTitle: '¿Mostrar todos los juegos?', hdAllText: '{n} entradas ocultas vuelven al escaneo, incluidas las carpetas excluidas a mano en config.toml. Sus juegos vuelven a la pantalla de inicio.',
     hdLoadFailed: 'No se pudieron cargar los juegos ocultos: {error}', hdUnhideFailed: 'No se pudo mostrar: {error}',
+    rulesTab: 'Reglas de escaneo', srRoots: 'Carpetas principales', srUp: 'Subir', srOpen: 'Abrir',
+    srScan: 'Escanear', srExcluded: 'El escaneo lo omite', srIncluded: 'Incluido de nuevo',
+    srHint: 'Las carpetas principales son las rutas de escaneo: el escaneo mira en cada una y un nivel de carpetas por debajo. Abre una y desactiva lo que el escaneo debe omitir, o vuelve a activar algo dentro de una carpeta omitida. Con Explorar unidades añades una carpeta como ruta de escaneo. El escaneo nunca baja de una unidad como /mnt/usb0.',
+    srEmpty: 'Esta carpeta está vacía.', srTruncated: 'Solo se muestran las primeras {n} entradas.', srCount: '{n} de {total} excluidos aquí',
+    srLoadFailed: 'No se pudo abrir la carpeta: {error}', srSetFailed: 'No se pudo cambiar: {error}',
+    scanRulesHint: 'Rutas de escaneo y lo que el escaneo omite o recupera dentro de ellas.', scanRulesEdit: 'Editar', srDrives: 'Explorar unidades', srAddPath: 'Añadir como ruta de escaneo', srRemovePath: 'Quitar ruta de escaneo',
+    filesTab: 'Archivos', flRoots: 'Unidades', flUp: 'Subir', flOpen: 'Abrir', flMkdir: 'Nueva carpeta', flNewName: 'Nueva carpeta', flRefresh: 'Actualizar',
+    flFolders: 'Carpetas', flFilter: 'Filtrar por nombre', flCount: '{d} carpetas, {f} archivos', flName: 'Nombre', flSize: 'Tamaño', flLink: 'enlace', flMounted: 'montado',
+    flMountedNote: 'Las entradas montadas (en uso por Kraken Mount o ShadowMount+) no se pueden renombrar, mover ni eliminar.',
+    flBmOn: 'Guardar esta carpeta en marcadores', flBmOff: 'Quitar el marcador', flBmRemove: 'Quitar el marcador {name}', flRename: 'Renombrar', flMoveTo: 'Mover a', flCopyTo: 'Copiar a', flMore: 'Más',
+    flUnpack: 'Desempaquetar', flInstall: 'Instalar', flDelete: 'Eliminar', flStop: 'Detener',
+    flPickmove: 'Mover {name} a', flPickcopy: 'Copiar {name} a', flPickunpack: 'Desempaquetar {name} en', flParent: 'Carpeta superior', flChoose: 'Elegir esta carpeta',
+    flReplaceTitle: '¿Reemplazar {name}?', flReplaceText: '{name} ya existe en {dir}. Un archivo se reemplaza; una carpeta se fusiona con la existente.', flReplace: 'Reemplazar',
+    flNameBad: 'Un nombre no puede estar vacío, contener / ni ser . o ..', flSame: 'Ya está ahí.',
+    flEmpty: 'Esta carpeta está vacía.', flTruncated: 'Solo se muestran las primeras {n} entradas.', flFree: '{free} libres de {total}',
+    flLoadFailed: 'No se pudo abrir la carpeta: {error}', flFailed: 'No se pudo hacer: {error}',
+    flDelTitle: '¿Eliminar {name}?', flDelText: '{path} se elimina para siempre, con todo lo que contiene.',
+    flJobcopy: 'Copiando', flJobmove: 'Moviendo', flJobunpack: 'Desempaquetando', flJobdelete: 'Eliminando',
+    flStateDone: 'Hecho', flStateCancelled: 'Detenido', flStateError: 'Error', flFiles: '{done} de {total} archivos',
     gAppearance: 'Apariencia', uiTheme: 'Tema', themeDark: 'Oscuro', themeLight: 'Claro', uiScheme: 'Esquema de color',
     gLibrary: 'Biblioteca y escaneo', gEmu: 'Emuladores',
+    gWeb: "Acceso a la interfaz web", webUiHint: "Quién puede abrir esta página (puerto 8097). Se aplica en el próximo inicio de Kraken Mount. «Solo la consola» deja fuera a los demás dispositivos, también a este navegador si no está en la consola: se deshace en el navegador de la propia consola.", webAll: "Todos los dispositivos", webLoop: "Solo la consola (127.0.0.1)",
     gNotify: 'Notificaciones y registro', gMaint: 'Mantenimiento', expandMenu: 'Expandir menú', collapseMenu: 'Contraer menú',
     hideTitle: '¿Ocultar {name}?', hideText: 'Sale de la pantalla de inicio y de la biblioteca. Sus archivos siguen en {path}; puedes mostrarlo de nuevo en la pantalla Ocultos.',
     backportsTab: 'Backports', bpDeleteAll: 'Eliminar todos', bpNone: 'No se encontraron backports.',
@@ -2769,6 +3025,7 @@ var MSG = {
     backports: 'Appliquer les backports',
     scanInterval: "Intervalle d'analyse, secondes (1-3600)",
     stabilityWait: "Attendre la fin d'une copie, secondes (0-3600, 0 = désactivé)",
+    scanDepth: "Profondeur d'analyse, niveaux de dossiers sous une racine d'analyse (1-5)",
     autoRemoveMissing: "Retirer un jeu de l'écran d'accueil quand sa source manque",
     scanOff: "Désactiver l'analyse",
     scanOffHint: "Jusqu'au redémarrage de Kraken Mount. Aucun nouveau jeu n'est ajouté, ceux déjà sur l'écran d'accueil restent. Si un jeu sur USB ne démarre pas après le mode repos ou un rebranchement USB, réactivez l'analyse.",
@@ -2792,8 +3049,28 @@ var MSG = {
     hdNone: 'Aucun jeu masqué. Masquez-en un depuis sa fiche.',
     hdAllTitle: 'Réafficher tous les jeux ?', hdAllText: '{n} entrées masquées reviennent dans l\'analyse, y compris les dossiers exclus à la main dans config.toml. Leurs jeux reviennent sur l\'écran d\'accueil.',
     hdLoadFailed: 'Impossible de charger les jeux masqués : {error}', hdUnhideFailed: 'Impossible de réafficher : {error}',
+    rulesTab: "Règles d'analyse", srRoots: 'Dossiers principaux', srUp: 'Remonter', srOpen: 'Ouvrir',
+    srScan: 'Analyser', srExcluded: "Ignoré par l'analyse", srIncluded: 'Réinclus',
+    srHint: "Les dossiers principaux sont les chemins d'analyse : l'analyse regarde dans chacun et un niveau de dossiers en dessous. Ouvrez-en un et désactivez ce que l'analyse doit ignorer, ou réactivez un élément dans un dossier ignoré. « Parcourir les lecteurs » permet d'ajouter un dossier comme chemin d'analyse. L'analyse ne descend jamais sous un lecteur comme /mnt/usb0.",
+    srEmpty: 'Ce dossier est vide.', srTruncated: 'Seules les {n} premières entrées sont affichées.', srCount: '{n} sur {total} exclus ici',
+    srLoadFailed: "Impossible d'ouvrir le dossier : {error}", srSetFailed: 'Impossible de modifier : {error}',
+    scanRulesHint: "Chemins d'analyse, et ce que l'analyse ignore ou rétablit à l'intérieur.", scanRulesEdit: 'Modifier', srDrives: 'Parcourir les lecteurs', srAddPath: "Ajouter comme chemin d'analyse", srRemovePath: "Retirer le chemin d'analyse",
+    filesTab: 'Fichiers', flRoots: 'Lecteurs', flUp: 'Haut', flOpen: 'Ouvrir', flMkdir: 'Nouveau dossier', flNewName: 'Nouveau dossier', flRefresh: 'Actualiser',
+    flFolders: 'Dossiers', flFilter: 'Filtrer par nom', flCount: '{d} dossiers, {f} fichiers', flName: 'Nom', flSize: 'Taille', flLink: 'lien', flMounted: 'monté',
+    flMountedNote: 'Les éléments montés (utilisés par Kraken Mount ou ShadowMount+) ne peuvent être ni renommés, ni déplacés, ni supprimés.',
+    flBmOn: 'Ajouter ce dossier aux favoris', flBmOff: 'Retirer le favori', flBmRemove: 'Retirer le favori {name}', flRename: 'Renommer', flMoveTo: 'Déplacer vers', flCopyTo: 'Copier vers', flMore: 'Plus',
+    flUnpack: 'Décompresser', flInstall: 'Installer', flDelete: 'Supprimer', flStop: 'Arrêter',
+    flPickmove: 'Déplacer {name} vers', flPickcopy: 'Copier {name} vers', flPickunpack: 'Décompresser {name} vers', flParent: 'Dossier parent', flChoose: 'Choisir ce dossier',
+    flReplaceTitle: 'Remplacer {name} ?', flReplaceText: "{name} existe déjà dans {dir}. Un fichier est remplacé ; un dossier est fusionné avec l'existant.", flReplace: 'Remplacer',
+    flNameBad: 'Un nom ne peut pas être vide, contenir / ni être . ou ..', flSame: 'Il y est déjà.',
+    flEmpty: 'Ce dossier est vide.', flTruncated: 'Seuls les {n} premiers éléments sont affichés.', flFree: '{free} libres sur {total}',
+    flLoadFailed: "Impossible d'ouvrir le dossier : {error}", flFailed: 'Action impossible : {error}',
+    flDelTitle: 'Supprimer {name} ?', flDelText: '{path} est supprimé définitivement, avec tout son contenu.',
+    flJobcopy: 'Copie', flJobmove: 'Déplacement', flJobunpack: 'Décompression', flJobdelete: 'Suppression',
+    flStateDone: 'Terminé', flStateCancelled: 'Arrêté', flStateError: 'Échec', flFiles: '{done} sur {total} fichiers',
     gAppearance: 'Apparence', uiTheme: 'Thème', themeDark: 'Sombre', themeLight: 'Clair', uiScheme: 'Palette de couleurs',
     gLibrary: 'Bibliothèque et analyse', gEmu: 'Émulateurs',
+    gWeb: "Accès à l'interface web", webUiHint: "Qui peut ouvrir cette page (port 8097). S'applique au prochain démarrage de Kraken Mount. « Console seule » exclut tous les autres appareils, ce navigateur aussi s'il n'est pas sur la console : s'annule dans le navigateur de la console.", webAll: "Tous les appareils", webLoop: "Console seule (127.0.0.1)",
     gNotify: 'Notifications et journal', gMaint: 'Maintenance', expandMenu: 'Déplier le menu', collapseMenu: 'Replier le menu',
     hideTitle: 'Masquer {name} ?', hideText: 'Il quitte l\'écran d\'accueil et la bibliothèque. Ses fichiers restent dans {path} ; réaffichez-le depuis l\'écran Masqués.',
     backportsTab: 'Backports', bpDeleteAll: 'Tout supprimer', bpNone: 'Aucun backport trouvé.',
@@ -2992,6 +3269,7 @@ var MSG = {
     backports: 'バックポートを適用',
     scanInterval: 'スキャン間隔、秒 (1-3600)',
     stabilityWait: 'コピー完了を待つ、秒 (0-3600、0 = オフ)',
+    scanDepth: 'スキャンの深さ、スキャンルート以下のフォルダ階層数 (1-5)',
     autoRemoveMissing: 'ソースが見つからないゲームをホーム画面から削除',
     scanOff: 'スキャンを無効にする',
     scanOffHint: 'Kraken Mount を再起動するまで。新しいゲームは追加されず、ホーム画面のゲームはそのまま残ります。レストモードの後や USB の再接続後に USB のゲームが起動しない場合は、スキャンを再びオンにしてください。',
@@ -3015,8 +3293,28 @@ var MSG = {
     hdNone: '非表示のゲームはありません。ゲームの詳細画面から非表示にできます。',
     hdAllTitle: 'すべてのゲームを再表示しますか？', hdAllText: '非表示の {n} 件がスキャン対象に戻ります。config.toml で手動で除外したフォルダーも含みます。それらのゲームはホーム画面に戻ります。',
     hdLoadFailed: '非表示のゲームを読み込めませんでした: {error}', hdUnhideFailed: '再表示できませんでした: {error}',
+    rulesTab: 'スキャンルール', srRoots: 'メインフォルダー', srUp: '上へ', srOpen: '開く',
+    srScan: 'スキャン', srExcluded: 'スキャンでスキップ', srIncluded: '再び含めています',
+    srHint: 'メインフォルダーがスキャンパスです。スキャンは各フォルダーとその1階層下を見ます。フォルダーを開き、スキャンで飛ばすものをオフにするか、スキップしたフォルダーの中のものをオンに戻します。「ドライブを参照」でフォルダーをスキャンパスに追加できます。/mnt/usb0 のようなドライブの下は見ません。',
+    srEmpty: 'このフォルダーは空です。', srTruncated: '最初の {n} 件だけを表示しています。', srCount: 'ここで除外中: {n} / {total}',
+    srLoadFailed: 'フォルダーを開けませんでした: {error}', srSetFailed: '変更できませんでした: {error}',
+    scanRulesHint: 'スキャンパスと、その中でスキャンが除外または復帰させるもの。', scanRulesEdit: '編集', srDrives: 'ドライブを参照', srAddPath: 'スキャンパスに追加', srRemovePath: 'スキャンパスから削除',
+    filesTab: 'ファイル', flRoots: 'ドライブ', flUp: '上へ', flOpen: '開く', flMkdir: '新しいフォルダー', flNewName: '新しいフォルダー', flRefresh: '更新',
+    flFolders: 'フォルダー', flFilter: '名前で絞り込む', flCount: 'フォルダー {d} 個、ファイル {f} 個', flName: '名前', flSize: 'サイズ', flLink: 'リンク', flMounted: 'マウント中',
+    flMountedNote: 'マウント中の項目（Kraken Mount または ShadowMount+ が使用中）は名前の変更、移動、削除ができません。',
+    flBmOn: 'このフォルダーをブックマーク', flBmOff: 'ブックマークを解除', flBmRemove: 'ブックマーク {name} を解除', flRename: '名前を変更', flMoveTo: '移動先', flCopyTo: 'コピー先', flMore: 'その他',
+    flUnpack: '展開', flInstall: 'インストール', flDelete: '削除', flStop: '停止',
+    flPickmove: '{name} の移動先', flPickcopy: '{name} のコピー先', flPickunpack: '{name} の展開先', flParent: '親フォルダー', flChoose: 'このフォルダーを選択',
+    flReplaceTitle: '{name} を置き換えますか？', flReplaceText: '{name} は {dir} に既にあります。ファイルは置き換えられ、フォルダーは既存のものに統合されます。', flReplace: '置き換える',
+    flNameBad: '名前は空にできず、/ を含めることも . や .. にすることもできません', flSame: '既にそこにあります。',
+    flEmpty: 'このフォルダーは空です。', flTruncated: '最初の {n} 件のみ表示しています。', flFree: '空き {free} / {total}',
+    flLoadFailed: 'フォルダーを開けません: {error}', flFailed: '実行できません: {error}',
+    flDelTitle: '{name} を削除しますか？', flDelText: '{path} は中身ごと完全に削除されます。',
+    flJobcopy: 'コピー中', flJobmove: '移動中', flJobunpack: '展開中', flJobdelete: '削除中',
+    flStateDone: '完了', flStateCancelled: '停止しました', flStateError: '失敗', flFiles: '{done} / {total} ファイル',
     gAppearance: '外観', uiTheme: 'テーマ', themeDark: 'ダーク', themeLight: 'ライト', uiScheme: 'カラースキーム',
     gLibrary: 'ライブラリとスキャン', gEmu: 'エミュレーター',
+    gWeb: "Web UI へのアクセス", webUiHint: "このページを開ける人（ポート 8097）。次回の Kraken Mount 起動時に反映されます。「本体のみ」は他のすべての端末を締め出します。このブラウザが本体上でなければこのブラウザも対象です。本体のブラウザで元に戻せます。", webAll: "すべての端末", webLoop: "本体のみ (127.0.0.1)",
     gNotify: '通知とログ', gMaint: 'メンテナンス', expandMenu: 'メニューを展開', collapseMenu: 'メニューを折りたたむ',
     hideTitle: '{name} を非表示にしますか？', hideText: 'ホーム画面とライブラリから外れます。ファイルは {path} に残ります。「非表示」画面から再表示できます。',
     backportsTab: 'バックポート', bpDeleteAll: 'すべて削除', bpNone: 'バックポートが見つかりません。',
@@ -3215,6 +3513,7 @@ var MSG = {
     backports: 'Aplicar backports',
     scanInterval: 'Intervalo de varredura, segundos (1-3600)',
     stabilityWait: 'Aguardar o fim da cópia, segundos (0-3600, 0 = desligado)',
+    scanDepth: 'Profundidade da busca, níveis de pastas abaixo de uma raiz de varredura (1-5)',
     autoRemoveMissing: 'Remover um jogo da tela inicial quando a origem sumir',
     scanOff: 'Desativar a varredura',
     scanOffHint: 'Até o Kraken Mount reiniciar. Nenhum jogo novo é adicionado, os que já estão na tela inicial continuam. Se um jogo do USB não iniciar após o modo de repouso ou ao reconectar o USB, ative a varredura de novo.',
@@ -3238,8 +3537,28 @@ var MSG = {
     hdNone: 'Nenhum jogo oculto. Oculte um pela ficha do jogo.',
     hdAllTitle: 'Reexibir todos os jogos?', hdAllText: '{n} entradas ocultas voltam à varredura, incluindo pastas excluídas à mão no config.toml. Os jogos delas voltam à tela inicial.',
     hdLoadFailed: 'Não foi possível carregar os jogos ocultos: {error}', hdUnhideFailed: 'Não foi possível reexibir: {error}',
+    rulesTab: 'Regras de varredura', srRoots: 'Pastas principais', srUp: 'Subir', srOpen: 'Abrir',
+    srScan: 'Varrer', srExcluded: 'Ignorado pela varredura', srIncluded: 'Incluído de volta',
+    srHint: 'As pastas principais são os caminhos de varredura: a varredura olha em cada uma e um nível de pastas abaixo. Abra uma e desligue o que a varredura deve ignorar, ou ligue de novo algo dentro de uma pasta ignorada. Em Procurar unidades você adiciona uma pasta como caminho de varredura. A varredura nunca desce abaixo de uma unidade como /mnt/usb0.',
+    srEmpty: 'Esta pasta está vazia.', srTruncated: 'Só as primeiras {n} entradas são mostradas.', srCount: '{n} de {total} excluídos aqui',
+    srLoadFailed: 'Não foi possível abrir a pasta: {error}', srSetFailed: 'Não foi possível alterar: {error}',
+    scanRulesHint: 'Caminhos de varredura e o que a varredura ignora ou traz de volta dentro deles.', scanRulesEdit: 'Editar', srDrives: 'Procurar unidades', srAddPath: 'Adicionar como caminho de varredura', srRemovePath: 'Remover caminho de varredura',
+    filesTab: 'Arquivos', flRoots: 'Unidades', flUp: 'Acima', flOpen: 'Abrir', flMkdir: 'Nova pasta', flNewName: 'Nova pasta', flRefresh: 'Atualizar',
+    flFolders: 'Pastas', flFilter: 'Filtrar por nome', flCount: '{d} pastas, {f} arquivos', flName: 'Nome', flSize: 'Tamanho', flLink: 'link', flMounted: 'montado',
+    flMountedNote: 'Itens montados (em uso pelo Kraken Mount ou ShadowMount+) não podem ser renomeados, movidos nem excluídos.',
+    flBmOn: 'Adicionar esta pasta aos favoritos', flBmOff: 'Remover o favorito', flBmRemove: 'Remover o favorito {name}', flRename: 'Renomear', flMoveTo: 'Mover para', flCopyTo: 'Copiar para', flMore: 'Mais',
+    flUnpack: 'Descompactar', flInstall: 'Instalar', flDelete: 'Excluir', flStop: 'Parar',
+    flPickmove: 'Mover {name} para', flPickcopy: 'Copiar {name} para', flPickunpack: 'Descompactar {name} em', flParent: 'Pasta superior', flChoose: 'Escolher esta pasta',
+    flReplaceTitle: 'Substituir {name}?', flReplaceText: '{name} já existe em {dir}. Um arquivo é substituído; uma pasta é mesclada com a existente.', flReplace: 'Substituir',
+    flNameBad: 'Um nome não pode ser vazio, conter / nem ser . ou ..', flSame: 'Já está lá.',
+    flEmpty: 'Esta pasta está vazia.', flTruncated: 'Só as primeiras {n} entradas são mostradas.', flFree: '{free} livres de {total}',
+    flLoadFailed: 'Não foi possível abrir a pasta: {error}', flFailed: 'Não foi possível fazer isso: {error}',
+    flDelTitle: 'Excluir {name}?', flDelText: '{path} é excluído para sempre, com tudo o que contém.',
+    flJobcopy: 'Copiando', flJobmove: 'Movendo', flJobunpack: 'Descompactando', flJobdelete: 'Excluindo',
+    flStateDone: 'Concluído', flStateCancelled: 'Parado', flStateError: 'Falhou', flFiles: '{done} de {total} arquivos',
     gAppearance: 'Aparência', uiTheme: 'Tema', themeDark: 'Escuro', themeLight: 'Claro', uiScheme: 'Esquema de cores',
     gLibrary: 'Biblioteca e escaneamento', gEmu: 'Emuladores',
+    gWeb: "Acesso à interface web", webUiHint: "Quem pode abrir esta página (porta 8097). Vale a partir da próxima inicialização do Kraken Mount. «Só o console» bloqueia todos os outros dispositivos, inclusive este navegador se não estiver no console: desfaz-se no navegador do próprio console.", webAll: "Todos os dispositivos", webLoop: "Só o console (127.0.0.1)",
     gNotify: 'Notificações e log', gMaint: 'Manutenção', expandMenu: 'Expandir menu', collapseMenu: 'Recolher menu',
     hideTitle: 'Ocultar {name}?', hideText: 'Ele sai da tela inicial e da biblioteca. Os arquivos continuam em {path}; reexiba-o na tela Ocultos.',
     backportsTab: 'Backports', bpDeleteAll: 'Excluir todos', bpNone: 'Nenhum backport encontrado.',
@@ -3438,6 +3757,7 @@ var MSG = {
     backports: 'Applica i backport',
     scanInterval: 'Intervallo di scansione, secondi (1-3600)',
     stabilityWait: 'Attendi la fine della copia, secondi (0-3600, 0 = disattivato)',
+    scanDepth: 'Profondità di ricerca, livelli di cartelle sotto una radice di scansione (1-5)',
     autoRemoveMissing: 'Rimuovi un gioco dalla schermata home se la sorgente manca',
     scanOff: 'Disattiva la scansione',
     scanOffHint: 'Fino al riavvio di Kraken Mount. Non vengono aggiunti nuovi giochi, quelli già nella schermata home restano. Se un gioco su USB non si avvia dopo la modalità di riposo o il ricollegamento dell\'USB, riattiva la scansione.',
@@ -3461,8 +3781,28 @@ var MSG = {
     hdNone: 'Nessun gioco nascosto. Nascondine uno dalla sua scheda.',
     hdAllTitle: 'Mostrare di nuovo tutti i giochi?', hdAllText: '{n} voci nascoste tornano nella scansione, comprese le cartelle escluse a mano in config.toml. I loro giochi tornano nella schermata Home.',
     hdLoadFailed: 'Impossibile caricare i giochi nascosti: {error}', hdUnhideFailed: 'Impossibile mostrare di nuovo: {error}',
+    rulesTab: 'Regole di scansione', srRoots: 'Cartelle principali', srUp: 'Su', srOpen: 'Apri',
+    srScan: 'Scansiona', srExcluded: 'Saltato dalla scansione', srIncluded: 'Incluso di nuovo',
+    srHint: "Le cartelle principali sono i percorsi di scansione: la scansione guarda in ciascuna e un livello di cartelle sotto. Aprine una e disattiva ciò che la scansione deve saltare, o riattiva qualcosa dentro una cartella saltata. Con Sfoglia unità aggiungi una cartella come percorso di scansione. La scansione non scende mai sotto un'unità come /mnt/usb0.",
+    srEmpty: 'Questa cartella è vuota.', srTruncated: 'Sono mostrate solo le prime {n} voci.', srCount: '{n} di {total} esclusi qui',
+    srLoadFailed: 'Impossibile aprire la cartella: {error}', srSetFailed: 'Impossibile modificare: {error}',
+    scanRulesHint: 'Percorsi di scansione e ciò che la scansione salta o riporta al loro interno.', scanRulesEdit: 'Modifica', srDrives: 'Sfoglia unità', srAddPath: 'Aggiungi come percorso di scansione', srRemovePath: 'Rimuovi percorso di scansione',
+    filesTab: 'File', flRoots: 'Unità', flUp: 'Su', flOpen: 'Apri', flMkdir: 'Nuova cartella', flNewName: 'Nuova cartella', flRefresh: 'Aggiorna',
+    flFolders: 'Cartelle', flFilter: 'Filtra per nome', flCount: '{d} cartelle, {f} file', flName: 'Nome', flSize: 'Dimensione', flLink: 'link', flMounted: 'montato',
+    flMountedNote: 'Le voci montate (in uso da Kraken Mount o ShadowMount+) non si possono rinominare, spostare o eliminare.',
+    flBmOn: 'Aggiungi questa cartella ai segnalibri', flBmOff: 'Rimuovi il segnalibro', flBmRemove: 'Rimuovi il segnalibro {name}', flRename: 'Rinomina', flMoveTo: 'Sposta in', flCopyTo: 'Copia in', flMore: 'Altro',
+    flUnpack: 'Estrai', flInstall: 'Installa', flDelete: 'Elimina', flStop: 'Ferma',
+    flPickmove: 'Sposta {name} in', flPickcopy: 'Copia {name} in', flPickunpack: 'Estrai {name} in', flParent: 'Cartella superiore', flChoose: 'Scegli questa cartella',
+    flReplaceTitle: 'Sostituire {name}?', flReplaceText: '{name} esiste già in {dir}. Un file viene sostituito; una cartella viene unita a quella esistente.', flReplace: 'Sostituisci',
+    flNameBad: 'Un nome non può essere vuoto, contenere / o essere . o ..', flSame: 'È già lì.',
+    flEmpty: 'Questa cartella è vuota.', flTruncated: 'Sono mostrate solo le prime {n} voci.', flFree: '{free} liberi su {total}',
+    flLoadFailed: 'Impossibile aprire la cartella: {error}', flFailed: 'Impossibile farlo: {error}',
+    flDelTitle: 'Eliminare {name}?', flDelText: '{path} viene eliminato per sempre, con tutto il contenuto.',
+    flJobcopy: 'Copia in corso', flJobmove: 'Spostamento', flJobunpack: 'Estrazione', flJobdelete: 'Eliminazione',
+    flStateDone: 'Fatto', flStateCancelled: 'Fermato', flStateError: 'Non riuscito', flFiles: '{done} di {total} file',
     gAppearance: 'Aspetto', uiTheme: 'Tema', themeDark: 'Scuro', themeLight: 'Chiaro', uiScheme: 'Schema colori',
     gLibrary: 'Libreria e scansione', gEmu: 'Emulatori',
+    gWeb: "Accesso all'interfaccia web", webUiHint: "Chi può aprire questa pagina (porta 8097). Vale dal prossimo avvio di Kraken Mount. «Solo console» esclude tutti gli altri dispositivi, anche questo browser se non è sulla console: si annulla nel browser della console stessa.", webAll: "Tutti i dispositivi", webLoop: "Solo console (127.0.0.1)",
     gNotify: 'Notifiche e registro', gMaint: 'Manutenzione', expandMenu: 'Espandi menu', collapseMenu: 'Comprimi menu',
     hideTitle: 'Nascondere {name}?', hideText: 'Esce dalla schermata Home e dalla libreria. I suoi file restano in {path}; puoi mostrarlo di nuovo dalla schermata Nascosti.',
     backportsTab: 'Backport', bpDeleteAll: 'Elimina tutti', bpNone: 'Nessun backport trovato.',
@@ -3661,6 +4001,7 @@ var MSG = {
     backports: '백포트 적용',
     scanInterval: '스캔 간격, 초 (1-3600)',
     stabilityWait: '복사가 끝날 때까지 대기, 초 (0-3600, 0 = 끔)',
+    scanDepth: '검색 깊이, 스캔 루트 아래의 폴더 단계 수 (1-5)',
     autoRemoveMissing: '소스가 없으면 홈 화면에서 게임 제거',
     scanOff: '스캔 끄기',
     scanOffHint: 'Kraken Mount를 다시 시작할 때까지. 새 게임은 추가되지 않고 홈 화면에 있는 게임은 그대로 남습니다. 휴식 모드 후나 USB를 다시 연결한 뒤 USB 게임이 시작되지 않으면 스캔을 다시 켜세요.',
@@ -3684,8 +4025,28 @@ var MSG = {
     hdNone: '숨긴 게임이 없습니다. 게임 상세 화면에서 숨길 수 있습니다.',
     hdAllTitle: '모든 게임의 숨김을 해제할까요?', hdAllText: '숨긴 항목 {n}개가 다시 스캔 대상이 됩니다. config.toml에서 직접 제외한 폴더도 포함됩니다. 해당 게임은 홈 화면으로 돌아옵니다.',
     hdLoadFailed: '숨긴 게임을 불러올 수 없습니다: {error}', hdUnhideFailed: '숨김 해제 실패: {error}',
+    rulesTab: '스캔 규칙', srRoots: '기본 폴더', srUp: '위로', srOpen: '열기',
+    srScan: '스캔', srExcluded: '스캔에서 건너뜀', srIncluded: '다시 포함됨',
+    srHint: '기본 폴더가 스캔 경로입니다. 스캔은 각 폴더와 그 바로 아래 폴더를 확인합니다. 폴더를 열어 스캔에서 건너뛸 항목을 끄거나, 건너뛴 폴더 안의 항목을 다시 켤 수 있습니다. 드라이브 찾아보기로 폴더를 스캔 경로에 추가합니다. /mnt/usb0 같은 드라이브 아래는 보지 않습니다.',
+    srEmpty: '이 폴더는 비어 있습니다.', srTruncated: '처음 {n}개 항목만 표시됩니다.', srCount: '여기서 {total}개 중 {n}개 제외됨',
+    srLoadFailed: '폴더를 열 수 없습니다: {error}', srSetFailed: '변경할 수 없습니다: {error}',
+    scanRulesHint: '스캔 경로, 그리고 그 안에서 스캔이 건너뛰거나 다시 포함하는 항목.', scanRulesEdit: '편집', srDrives: '드라이브 찾아보기', srAddPath: '스캔 경로로 추가', srRemovePath: '스캔 경로 제거',
+    filesTab: '파일', flRoots: '드라이브', flUp: '위로', flOpen: '열기', flMkdir: '새 폴더', flNewName: '새 폴더', flRefresh: '새로 고침',
+    flFolders: '폴더', flFilter: '이름으로 필터', flCount: '폴더 {d}개, 파일 {f}개', flName: '이름', flSize: '크기', flLink: '링크', flMounted: '마운트됨',
+    flMountedNote: '마운트된 항목(Kraken Mount 또는 ShadowMount+가 사용 중)은 이름 변경, 이동, 삭제할 수 없습니다.',
+    flBmOn: '이 폴더 북마크', flBmOff: '북마크 해제', flBmRemove: '북마크 {name} 해제', flRename: '이름 변경', flMoveTo: '이동', flCopyTo: '복사', flMore: '더 보기',
+    flUnpack: '압축 풀기', flInstall: '설치', flDelete: '삭제', flStop: '중지',
+    flPickmove: '{name} 이동 위치', flPickcopy: '{name} 복사 위치', flPickunpack: '{name} 압축 풀 위치', flParent: '상위 폴더', flChoose: '이 폴더 선택',
+    flReplaceTitle: '{name}을(를) 바꿀까요?', flReplaceText: '{name}이(가) {dir}에 이미 있습니다. 파일은 바뀌고 폴더는 기존 폴더에 합쳐집니다.', flReplace: '바꾸기',
+    flNameBad: '이름은 비어 있거나 /를 포함하거나 . 또는 ..일 수 없습니다', flSame: '이미 그곳에 있습니다.',
+    flEmpty: '이 폴더는 비어 있습니다.', flTruncated: '처음 {n}개 항목만 표시됩니다.', flFree: '{total} 중 {free} 사용 가능',
+    flLoadFailed: '폴더를 열 수 없습니다: {error}', flFailed: '실행할 수 없습니다: {error}',
+    flDelTitle: '{name}을(를) 삭제할까요?', flDelText: '{path}이(가) 안의 모든 내용과 함께 영구 삭제됩니다.',
+    flJobcopy: '복사 중', flJobmove: '이동 중', flJobunpack: '압축 푸는 중', flJobdelete: '삭제 중',
+    flStateDone: '완료', flStateCancelled: '중지됨', flStateError: '실패', flFiles: '파일 {done}/{total}',
     gAppearance: '모양', uiTheme: '테마', themeDark: '다크', themeLight: '라이트', uiScheme: '색 구성',
     gLibrary: '라이브러리 및 스캔', gEmu: '에뮬레이터',
+    gWeb: "웹 UI 접근", webUiHint: "이 페이지를 열 수 있는 대상(포트 8097). 다음에 Kraken Mount를 시작할 때 적용됩니다. '본체만'은 다른 모든 기기를 차단하며, 이 브라우저가 본체에 있지 않으면 이 브라우저도 차단됩니다. 본체의 브라우저에서 되돌립니다.", webAll: "모든 기기", webLoop: "본체만 (127.0.0.1)",
     gNotify: '알림 및 로그', gMaint: '유지 관리', expandMenu: '메뉴 펼치기', collapseMenu: '메뉴 접기',
     hideTitle: '{name}을(를) 숨길까요?', hideText: '홈 화면과 라이브러리에서 빠집니다. 파일은 {path}에 남아 있으며, 숨김 화면에서 숨김 해제할 수 있습니다.',
     backportsTab: '백포트', bpDeleteAll: '모두 삭제', bpNone: '백포트를 찾을 수 없습니다.',
@@ -3884,6 +4245,7 @@ var MSG = {
     backports: 'تطبيق الباكبورت',
     scanInterval: 'فاصل المسح، بالثواني (1-3600)',
     stabilityWait: 'انتظار انتهاء النسخ، بالثواني (0-3600، 0 = إيقاف)',
+    scanDepth: 'عمق البحث، عدد مستويات المجلدات تحت جذر الفحص (1-5)',
     autoRemoveMissing: 'إزالة اللعبة من الشاشة الرئيسية عند فقدان مصدرها',
     scanOff: 'إيقاف المسح',
     scanOffHint: 'حتى إعادة تشغيل Kraken Mount. لا تُضاف ألعاب جديدة، وتبقى الألعاب الموجودة على الشاشة الرئيسية. إذا لم تبدأ لعبة من USB بعد وضع الراحة أو إعادة توصيل USB، فأعد تشغيل المسح.',
@@ -3907,8 +4269,28 @@ var MSG = {
     hdNone: 'لا توجد ألعاب مخفية. أخفِ لعبة من صفحة تفاصيلها.',
     hdAllTitle: 'إظهار كل الألعاب؟', hdAllText: 'تعود {n} من العناصر المخفية إلى الفحص، بما فيها المجلدات المستبعدة يدويًا في config.toml. وتعود ألعابها إلى الشاشة الرئيسية.',
     hdLoadFailed: 'تعذّر تحميل الألعاب المخفية: {error}', hdUnhideFailed: 'تعذّر إظهار اللعبة: {error}',
+    rulesTab: 'قواعد المسح', srRoots: 'المجلدات الرئيسية', srUp: 'لأعلى', srOpen: 'فتح',
+    srScan: 'مسح', srExcluded: 'يتخطاه المسح', srIncluded: 'أعيد تضمينه',
+    srHint: 'المجلدات الرئيسية هي مسارات المسح: يمر المسح على كل منها وعلى مستوى واحد من المجلدات تحتها. افتح مجلدًا وأوقف ما يجب أن يتخطاه المسح، أو أعد تشغيل شيء داخل مجلد متخطى. تصفح المحركات لإضافة مجلد كمسار مسح. لا يدخل المسح أبدًا تحت محرك مثل /mnt/usb0.',
+    srEmpty: 'هذا المجلد فارغ.', srTruncated: 'تُعرض أول {n} عناصر فقط.', srCount: 'المستبعد هنا: {n} من {total}',
+    srLoadFailed: 'تعذّر فتح المجلد: {error}', srSetFailed: 'تعذّر التغيير: {error}',
+    scanRulesHint: 'مسارات المسح، وما يتخطاه المسح أو يعيده داخلها.', scanRulesEdit: 'تحرير', srDrives: 'تصفح المحركات', srAddPath: 'إضافة كمسار مسح', srRemovePath: 'إزالة مسار المسح',
+    filesTab: 'الملفات', flRoots: 'المحركات', flUp: 'لأعلى', flOpen: 'فتح', flMkdir: 'مجلد جديد', flNewName: 'مجلد جديد', flRefresh: 'تحديث',
+    flFolders: 'المجلدات', flFilter: 'تصفية بالاسم', flCount: '{d} مجلدات، {f} ملفات', flName: 'الاسم', flSize: 'الحجم', flLink: 'رابط', flMounted: 'مركّب',
+    flMountedNote: 'لا يمكن إعادة تسمية العناصر المركّبة (التي يستخدمها Kraken Mount أو ShadowMount+) أو نقلها أو حذفها.',
+    flBmOn: 'إضافة هذا المجلد إلى الإشارات المرجعية', flBmOff: 'إزالة الإشارة المرجعية', flBmRemove: 'إزالة الإشارة المرجعية {name}', flRename: 'إعادة تسمية', flMoveTo: 'نقل إلى', flCopyTo: 'نسخ إلى', flMore: 'المزيد',
+    flUnpack: 'فك الحزمة', flInstall: 'تثبيت', flDelete: 'حذف', flStop: 'إيقاف',
+    flPickmove: 'نقل {name} إلى', flPickcopy: 'نسخ {name} إلى', flPickunpack: 'فك {name} إلى', flParent: 'المجلد الأعلى', flChoose: 'اختيار هذا المجلد',
+    flReplaceTitle: 'استبدال {name}؟', flReplaceText: '{name} موجود بالفعل في {dir}. يُستبدل الملف؛ ويُدمج المجلد مع المجلد الموجود.', flReplace: 'استبدال',
+    flNameBad: 'لا يمكن أن يكون الاسم فارغًا أو يحتوي على / أو يكون . أو ..', flSame: 'إنه هناك بالفعل.',
+    flEmpty: 'هذا المجلد فارغ.', flTruncated: 'تُعرض أول {n} عناصر فقط.', flFree: '{free} متاحة من {total}',
+    flLoadFailed: 'تعذر فتح المجلد: {error}', flFailed: 'تعذر تنفيذ ذلك: {error}',
+    flDelTitle: 'حذف {name}؟', flDelText: 'يُحذف {path} نهائيًا مع كل ما بداخله.',
+    flJobcopy: 'جارٍ النسخ', flJobmove: 'جارٍ النقل', flJobunpack: 'جارٍ فك الحزمة', flJobdelete: 'جارٍ الحذف',
+    flStateDone: 'تم', flStateCancelled: 'متوقف', flStateError: 'فشل', flFiles: '{done} من {total} ملفات',
     gAppearance: 'المظهر', uiTheme: 'السمة', themeDark: 'داكن', themeLight: 'فاتح', uiScheme: 'نظام الألوان',
     gLibrary: 'المكتبة والمسح', gEmu: 'المحاكيات',
+    gWeb: "الوصول إلى واجهة الويب", webUiHint: "من يمكنه فتح هذه الصفحة (المنفذ 8097). يسري عند التشغيل التالي لـ Kraken Mount. «الجهاز فقط» يحجب كل الأجهزة الأخرى، وهذا المتصفح أيضًا إن لم يكن على الجهاز: يُلغى من متصفح الجهاز نفسه.", webAll: "كل الأجهزة", webLoop: "الجهاز فقط (127.0.0.1)",
     gNotify: 'الإشعارات والسجل', gMaint: 'الصيانة', expandMenu: 'توسيع القائمة', collapseMenu: 'طي القائمة',
     hideTitle: 'إخفاء {name}؟', hideText: 'ستختفي من الشاشة الرئيسية والمكتبة. تبقى ملفاتها في {path}؛ أظهرها من قسم المخفية.',
     backportsTab: 'الباكبورت', bpDeleteAll: 'حذف الكل', bpNone: 'لم يُعثر على باكبورت.',
@@ -4142,10 +4524,8 @@ function inFilter(g) {
   if (filter === 'duplicate') return g.status === 'duplicate';
   return filter === 'all' || gameKind(g) === filter;
 }
-// Where the user is lives in the address, so a reload comes back to it:
-// #library?kind=lz4&drive=/mnt/usb0&q=god&game=PPSA02530. replaceState: a filter adds no back-button entry.
-// Read once: the filters before the first render, the tab and the open game after the first state
-// (restoreNav); saveNav waits until then so the start-up renders don't overwrite the address.
+// The view lives in the address (#library?kind=lz4&drive=/mnt/usb0&q=god&game=PPSA02530) via replaceState.
+// Read once; saveNav waits for restoreNav so start-up renders don't overwrite it.
 var navStart = readNav(), navReady = false;
 function readNav() {
   var h = location.hash.replace(/^#/, ''), i = h.indexOf('?'), out = { view: i < 0 ? h : h.slice(0, i) };
@@ -4161,7 +4541,7 @@ if (navStart.q) query = navStart.q.trim();
 function saveNav() {
   if (!navReady) return;
   var tab = document.querySelector('.nav .seg-opt[aria-selected="true"]'), p = [];
-  var view = tab ? tab.getAttribute('data-view') : 'library';
+  var view = !$('rules').hidden ? 'rules' : tab ? tab.getAttribute('data-view') : 'library';
   if (filter !== 'all') p.push('kind=' + encodeURIComponent(filter));
   if (driveFilter) p.push('drive=' + encodeURIComponent(driveFilter));
   if (query) p.push('q=' + encodeURIComponent(query));
@@ -4174,7 +4554,7 @@ function saveNav() {
 function restoreNav() {
   navReady = true;
   var tab = /^[a-z]+$/.test(navStart.view) && document.querySelector('.nav .seg-opt[data-view="' + navStart.view + '"]');
-  if (tab && !tab.hidden && navStart.view !== 'library') setView(navStart.view);
+  if (tab && (!tab.hidden || navStart.view === 'rules') && navStart.view !== 'library') setView(navStart.view);
   if (navStart.game && findGame(navStart.game)) openModal(navStart.game);
   saveNav();
 }
@@ -4588,6 +4968,668 @@ async function unhide(path) {
 $('hdall').onclick = function () {
   ask(t('hdAllTitle'), t('hdAllText', { n: hiddenList.length }), t('hdUnhideAll'), function () { unhide(null); });
 };
+// Scan rules screen (#rules, from Settings): POST /api/files lists a folder ('' = scan roots). The Scan
+// switch goes through /api/v1/manual/remove|add (web.rs set_excluded), never editing exclude/include here.
+var rulesDir = '', rulesData = null, rulesReq = 0, rulesRoots = [];
+function renderRules(d) {
+  var box = $('srlist'), list = d && Array.isArray(d.entries) ? d.entries : [];
+  var atRoots = !!d && !d.path && !d.drives;
+  // The focused button's (kind, path), so a reload after Exclude keeps the focus on its row.
+  var a = document.activeElement, fk = a && $('rules').contains(a) ? a.getAttribute('data-sr') : null;
+  box.textContent = '';
+  list.forEach(function (f) {
+    // A folder's name opens it; a file's is plain text. The switch before it: on = scanned.
+    var row = el('div', 'bprow' + (f.excluded ? ' srskip' : '')), name = el(f.dir ? 'button' : 'div', 'bpname');
+    name.appendChild(el('b', null, f.drive ? f.name : f.dir ? f.name + '/' : f.name));
+    if (f.excluded || f.included)
+      name.appendChild(el('span', 'srstate ' + (f.included ? 'on' : 'off'), t(f.included ? 'srIncluded' : 'srExcluded')));
+    name.appendChild(el('span', null, f.drive ? f.path : f.dir ? '' : fmtSize(f.size)));
+    if (f.dir) {
+      name.type = 'button';
+      name.setAttribute('data-sr', 'open:' + f.path);
+      name.setAttribute('aria-label', t('srOpen') + ' ' + f.path);
+      name.onclick = function () { loadRules(f.path); };
+    }
+    if (!f.drive) {
+      var sw = el('input');
+      sw.type = 'checkbox';
+      sw.checked = !f.excluded;
+      sw.setAttribute('role', 'switch');
+      sw.setAttribute('data-sr', 'set:' + f.path);
+      sw.setAttribute('aria-label', t('srScan') + ' ' + f.path);
+      sw.onchange = function () { setExcluded(f.path, !sw.checked); };
+      row.appendChild(sw);
+    }
+    row.appendChild(name);
+    if (atRoots) {
+      var rm = el('button', 'small', t('srRemovePath'));
+      rm.type = 'button';
+      rm.setAttribute('data-sr', 'rm:' + f.path);
+      rm.setAttribute('aria-label', t('srRemovePath') + ' ' + f.path);
+      rm.onclick = function () { scanPath(f.path, false); };
+      row.appendChild(rm);
+    }
+    box.appendChild(row);
+  });
+  renderCrumbs(d && d.path, d && d.drives);
+  var nx = list.filter(function (f) { return f.excluded; }).length;
+  $('srcount').hidden = !nx;
+  setText($('srcount'), nx ? t('srCount', { n: nx, total: list.length }) : '');
+  setText($('srback'), (isRtl() ? '\u2192 ' : '\u2190 ') + t('settings'));
+  $('srdrives').hidden = !atRoots;
+  $('sradd').hidden = !(d && d.path && rulesRoots.indexOf(d.path) < 0);
+  $('srroots').hidden = !(d && (d.path || d.drives));
+  $('srup').hidden = !(d && d.parent);
+  $('srempty').hidden = !d || !!list.length;
+  $('srtrunc').hidden = !(d && d.truncated);
+  setText($('srtrunc'), d && d.truncated ? t('srTruncated', { n: list.length }) : '');
+  if (fk != null || noFocus()) {
+    var btns = driveButtons('rules'), same = btns.filter(function (b) { return b.getAttribute('data-sr') === fk; })[0];
+    if (same) same.focus(); else if (btns[0]) btns[0].focus();
+  }
+}
+// Browse drives: the drives of the last /api/state as folder rows (no Exclude/Include on them).
+function browseDrives() {
+  rulesReq++;
+  live($('srmsg'), null);
+  rulesData = { path: '', drives: true, entries: ((state && state.drives) || []).map(function (x) {
+    return { name: x.label || x.mount, path: x.mount, dir: true, drive: true };
+  }) };
+  renderRules(rulesData);
+}
+// Add (on) or remove a scan path; the main folders reload, a refusal's text is shown.
+async function scanPath(path, on) {
+  live($('srmsg'), null);
+  try {
+    var r = await fetch('/api/scanpath', { method: 'POST', body: JSON.stringify({ path: path, on: on }) });
+    if (r.status === 204) { loadRules(''); schedule(200); return; }
+    var why = (await r.text()) || 'HTTP ' + r.status;
+    live($('srmsg'), function () { return t('srSetFailed', { error: why }); });
+  } catch (e) { setBanner('offline', true); }
+}
+
+// The open folder's path: one button per folder above it, then the open folder as text.
+function renderCrumbs(path, drives) {
+  var box = $('srpath');
+  box.textContent = '';
+  if (!path) { box.appendChild(el('span', null, t(drives ? 'srDrives' : 'srRoots'))); return; }
+  var parts = path.split('/').filter(Boolean), at = '';
+  [''].concat(parts).forEach(function (part, i) {
+    at = i ? (at === '/' ? '' : at) + '/' + part : '/';
+    // The slash is in each button's text, so Left/Right step from button to button.
+    if (i === parts.length) { box.appendChild(el('span', null, part || '/')); return; }
+    var b = el('button', 'small', i ? part + '/' : '/'), to = at;
+    b.type = 'button';
+    b.setAttribute('data-sr', 'crumb:' + to);
+    b.setAttribute('aria-label', t('srOpen') + ' ' + to);
+    b.onclick = function () { loadRules(to); };
+    box.appendChild(b);
+  });
+}
+async function loadRules(dir) {
+  var req = ++rulesReq;
+  try {
+    var r = await fetch('/api/files', { method: 'POST', body: dir || '' });
+    if (!r.ok) throw new Error((await r.text()) || 'HTTP ' + r.status);
+    var d = await r.json();
+    if (req !== rulesReq) return;
+    live($('srmsg'), null);
+    rulesDir = d.path || '';
+    rulesData = d;
+    if (!d.path) rulesRoots = (d.entries || []).map(function (f) { return f.path; });
+    renderRules(d);
+  } catch (e) {
+    if (req === rulesReq) live($('srmsg'), function () { return t('srLoadFailed', { error: e.message }); });
+  }
+}
+async function setExcluded(path, on) {
+  live($('srmsg'), null);
+  try {
+    var r = await fetch(on ? '/api/v1/manual/remove' : '/api/v1/manual/add', { method: 'POST', body: JSON.stringify({ path: path }) });
+    if (!r.ok) {
+      var why = 'HTTP ' + r.status;
+      try { why = (await r.json()).error || why; } catch (x) {}
+      live($('srmsg'), function () { return t('srSetFailed', { error: why }); });
+    }
+  } catch (e) { setBanner('offline', true); }
+  loadRules(rulesDir);
+  schedule(200);
+}
+$('srroots').onclick = function () { loadRules(''); };
+// Circle / Backspace: one folder back, to the roots from a scan root or a folder outside them; from the roots or the drives, Settings.
+function rulesBack() {
+  if (!rulesData || !rulesData.path) { setView('settings'); $('scanrulesedit').focus(); return; }
+  var p = rulesData.path, under = rulesRoots.some(function (r) { return p.indexOf(r + '/') === 0; });
+  loadRules(under && rulesData.parent ? rulesData.parent : '');
+}
+$('srback').onclick = function () { setView('settings'); $('scanrulesedit').focus(); };
+$('srdrives').onclick = browseDrives;
+$('sradd').onclick = function () { if (rulesData && rulesData.path) scanPath(rulesData.path, true); };
+$('scanrulesedit').onclick = function () { rulesDir = ''; setView('rules'); };
+$('srup').onclick = function () { if (rulesData && rulesData.parent) loadRules(rulesData.parent); };
+// Files screen (src/files.rs): one folder per POST /api/files/list ('' = the drives). The Folders tree keeps
+// each trail level's folders in flCache (dropped on every change); one job at a time, polled from GET /api/files/job.
+var filesDir = '', filesData = null, filesReq = 0, filesJob = null, filesTimer = 0;
+var flCache = {}, flFilter = '', flEdit = null, flMenu = null, flPick = null, flDrag = null, flFocus = null, flBm = null;
+var FL_MAX = 9, FL_KEY = 'krakenmount.files.bookmarks';
+// ---- pure helpers (tested in a scratch node file) ----
+function baseName(p) { return p.split('/').filter(Boolean).pop() || ''; }
+function joinPath(dir, name) { return (dir === '/' ? '' : dir) + '/' + name; }
+function stemOf(name) { var i = name.lastIndexOf('.'); return i > 0 ? name.slice(0, i) : name; }
+function flNameOk(n) { return !!n && n.indexOf('/') < 0 && n !== '.' && n !== '..'; }
+// "/" and "/mnt" are outside the drives (files.rs `rule`): such a path has no drive root.
+function flRoot(path) { var m = path.match(/^\/(data|mnt\/(usb|ext)\d+)(?=\/|$)/); return m ? m[0] : ''; }
+// The paths from the drives list down to `path`: '', the drive root, then each folder.
+function flTrail(path) {
+  if (!path) return [''];
+  var at = flRoot(path);
+  if (!at) return ['', path];
+  var out = ['', at];
+  path.slice(at.length).split('/').filter(Boolean).forEach(function (p) { at += '/' + p; out.push(at); });
+  return out;
+}
+function flCrumbs(path, rootsLabel) {
+  return flTrail(path).map(function (p, i) { return { path: p, label: i === 0 ? rootsLabel : i === 1 ? driveLabel(p) : baseName(p) }; });
+}
+// Tree rows: Drives, then each trail level's folders with the next level opened under its trail entry;
+// the open folder's own folders come last. `cache` maps a path to its folder entries.
+function flTree(trail, cache) {
+  var cur = trail[trail.length - 1], rows = [{ path: '', name: null, depth: 0, cur: cur === '' }];
+  (function walk(i, depth) {
+    var next = i + 1 < trail.length ? trail[i + 1] : null;
+    (cache[trail[i]] || (next ? [{ path: next }] : [])).forEach(function (e) {
+      rows.push({ path: e.path, name: i === 0 ? driveLabel(e.path) : baseName(e.path), depth: depth, cur: e.path === cur });
+      if (e.path === next) walk(i + 1, depth + 1);
+    });
+  })(0, 1);
+  return rows;
+}
+function flSort(list) {
+  // The drives list keeps the server's order (Internal, USB, Extended).
+  if (list.length && list.every(function (e) { return e.total != null; })) return list.slice();
+  return list.slice().sort(function (a, b) {
+    var an = (a.name || a.path).toLowerCase(), bn = (b.name || b.path).toLowerCase();
+    return (b.dir ? 1 : 0) - (a.dir ? 1 : 0) || (an < bn ? -1 : an > bn ? 1 : 0);
+  });
+}
+function flBmClean(raw) {
+  var v;
+  try { v = JSON.parse(raw || '[]'); } catch (e) { v = []; }
+  if (!Array.isArray(v)) return [];
+  return v.filter(function (p, i) { return typeof p === 'string' && p !== '' && v.lastIndexOf(p) === i; }).slice(-FL_MAX);
+}
+function flBmToggle(list, path) {
+  return list.indexOf(path) >= 0 ? list.filter(function (p) { return p !== path; }) : list.concat(path).slice(-FL_MAX);
+}
+// ---- end pure helpers ----
+function filesBusy() { return !!filesJob && filesJob.state === 'running'; }
+function flBmGet() {
+  if (!flBm) { var raw = null; try { raw = localStorage.getItem(FL_KEY); } catch (e) {} flBm = flBmClean(raw); }
+  return flBm;
+}
+function flBmSet(list) { flBm = list; try { localStorage.setItem(FL_KEY, JSON.stringify(list)); } catch (e) {} }
+var FL_ICO = {
+  folder: '<path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2h8.5A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/>',
+  file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>',
+  image: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/>',
+  drive: '<rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M7 7.5h.01M7 16.5h.01"/>',
+  up: '<path d="M12 19V5"/><path d="M6 11l6-6 6 6"/>',
+  bookmark: '<path d="M6 4h12v17l-6-4-6 4z"/>',
+  edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>',
+  moveto: '<path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2h8.5A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/><path d="M9 13h6M13 10l3 3-3 3"/>',
+  trash: '<path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/>',
+  more: '<path d="M5 12h.01M12 12h.01M19 12h.01"/>',
+  chevron: '<path d="M9 6l6 6-6 6"/>',
+  install: '<path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M4 19h16"/>',
+  x: '<path d="M6 6l12 12M18 6L6 18"/>',
+  refresh: '<path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v5h-5"/>'
+};
+function flIcon(name) {
+  var s = el('span');
+  s.innerHTML = '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + FL_ICO[name] + '</svg>';
+  return s.firstChild;
+}
+[['flup', 'up'], ['flrefresh', 'refresh'], ['flbm', 'bookmark'], ['flpickbm', 'bookmark'], ['flmk', 'folder']].forEach(function (x) {
+  $(x[0]).insertBefore(flIcon(x[1]), $(x[0]).firstChild);
+});
+function flBtn(cls, label, key) {
+  var b = el('button', cls);
+  b.type = 'button';
+  b.setAttribute('aria-label', label);
+  b.title = label;
+  if (key) b.setAttribute('data-fl', key);
+  return b;
+}
+function flBmBtn(btn, path) {
+  var on = flBmGet().indexOf(path) >= 0, label = t(on ? 'flBmOff' : 'flBmOn');
+  btn.hidden = !path;
+  btn.classList.toggle('primary', on);
+  btn.setAttribute('aria-pressed', String(on));
+  btn.setAttribute('aria-label', label);
+  btn.title = label;
+}
+function flChips(box, open, cur) {
+  box.textContent = '';
+  flBmGet().forEach(function (p, i) {
+    var chip = el('span', 'flchip'), b = el('button', 'small' + (p === cur ? ' primary' : ''), baseName(p) || p),
+      x = flBtn('small fla', t('flBmRemove', { name: baseName(p) || p }));
+    b.type = 'button';
+    b.title = p;
+    b.onclick = function () { open(p); };
+    x.appendChild(flIcon('x'));
+    // Focus goes to the chip that took its place (else the bookmark toggle).
+    x.onclick = function () {
+      flBmSet(flBmGet().filter(function (q) { return q !== p; }));
+      flBmRefresh();
+      var xs = box.querySelectorAll('.flchip .fla');
+      if (xs.length) xs[Math.min(i, xs.length - 1)].focus(); else (box === $('flchips') ? $('flbm') : $('flpickbm')).focus();
+    };
+    chip.appendChild(b);
+    chip.appendChild(x);
+    box.appendChild(chip);
+  });
+}
+function flCrumbBar(box, path, open) {
+  var tr = flCrumbs(path, t('flRoots'));
+  box.textContent = '';
+  tr.forEach(function (c, i) {
+    if (i === tr.length - 1) { box.appendChild(el('span', null, c.label)); return; }
+    var b = flBtn('small', t('flOpen') + ' ' + (c.path || t('flRoots')), 'crumb:' + c.path);
+    b.textContent = c.label;
+    b.onclick = function () { open(c.path); };
+    box.appendChild(b);
+    box.appendChild(el('span', null, '/'));
+  });
+}
+function flBmRefresh() {
+  if (filesData) flToolbar(filesData.path);
+  if (flPick && flPick.d) flPickRender(false);
+}
+function flToolbar(here) {
+  flCrumbBar($('flpath'), here, loadFiles);
+  flBmBtn($('flbm'), here);
+  flChips($('flchips'), loadFiles, here);
+}
+// ponytail: draggable rows use HTML5 drag and drop (mouse; touch where the browser maps it); no pointer-event fallback.
+function flCanDrop(path) { return !!flDrag && flDrag.path !== path && path.indexOf(flDrag.path + '/') !== 0; }
+function flDropTarget(node, path) {
+  node.ondragover = function (e) { if (flCanDrop(path)) { e.preventDefault(); node.classList.add('drop'); } };
+  node.ondragleave = function () { node.classList.remove('drop'); };
+  node.ondrop = function (e) {
+    e.preventDefault();
+    node.classList.remove('drop');
+    var f = flCanDrop(path) ? flDrag : null;
+    flDrag = null;
+    if (f) flSend('move', f, path);
+  };
+}
+function flRenderTree() {
+  var box = $('fltreelist'), a = document.activeElement, fk = a && box.contains(a) ? a.getAttribute('data-fl') : null;
+  box.textContent = '';
+  if (!filesData) return;
+  flTree(flTrail(filesDir), flCache).forEach(function (r) {
+    var b = el('button', 'fltn' + (r.cur ? ' cur' : ''));
+    b.type = 'button';
+    b.style.paddingLeft = (0.6 + r.depth * 1.2) + 'rem';
+    b.title = r.path;
+    b.setAttribute('data-fl', 'tree:' + r.path);
+    if (r.cur) b.setAttribute('aria-current', 'true');
+    b.appendChild(flIcon(r.path ? 'folder' : 'drive'));
+    b.appendChild(el('span', 'flnm', r.name === null ? t('flRoots') : r.name));
+    b.onclick = function () { loadFiles(r.path); };
+    if (r.path) flDropTarget(b, r.path);
+    box.appendChild(b);
+    if (fk === 'tree:' + r.path) b.focus();
+  });
+}
+function flRow(f, here) {
+  var mk = !!f.mk, edit = mk || (flEdit && flEdit.path === f.path), row = el('div', 'flrow'), nm;
+  row._f = f;
+  var icon = flIcon(f.total != null ? 'drive' : f.dir ? 'folder' : f.image ? 'image' : 'file');
+  if (edit) {
+    row.appendChild(el('span', 'flic')).appendChild(icon);
+    nm = el('input', 'flname');
+    nm.type = 'text';
+    nm.value = f.name;
+    nm.autocomplete = 'off';
+    nm.spellcheck = false;
+    nm.setAttribute('aria-label', t(mk ? 'flMkdir' : 'flRename'));
+    nm.onkeydown = function (e) { flEditKey(e, f, nm); };
+    // Leaving the field keeps a valid new name and drops anything else (as dump-forge's NameInput).
+    nm.onblur = function () {
+      nm.onblur = null;
+      setTimeout(function () {
+        if (!document.body.contains(nm) || !flEdit) return;
+        var v = nm.value.trim();
+        if (flNameOk(v) && v !== f.name) flCommit(f, v); else { flEdit = null; renderFiles(filesData); }
+      }, 0);
+    };
+  } else {
+    nm = flBtn('flname', f.dir ? t('flOpen') + ' ' + f.path : f.name, 'open:' + f.path);
+    nm.appendChild(icon);
+    nm.appendChild(el('span', 'flnm', here ? f.name : driveLabel(f.path)));
+    if (f.link) nm.appendChild(el('span', 'fltag', t('flLink')));
+    if (f.mounted) nm.appendChild(el('span', 'fltag', t('flMounted')));
+    if (f.dir) nm.onclick = function () { loadFiles(f.path); };
+  }
+  row.appendChild(nm);
+  if (edit) return row;
+  var acts = el('div', 'flacts'), menu = null, act = function (ico, key, label, fn) {
+    var b = flBtn('small fla', label + ' ' + f.name, key + ':' + f.path);
+    b.appendChild(flIcon(ico));
+    b.onclick = fn;
+    acts.appendChild(b);
+    return b;
+  };
+  if (here) {
+    if (!f.mounted) {
+      act('edit', 'rename', t('flRename'), function () { flStartRename(f); });
+      act('moveto', 'move', t('flMoveTo'), function () { flPickOpen('move', f); });
+      act('trash', 'delete', t('flDelete'), function () { flDelete(f); });
+    }
+    act('more', 'more', t('flMore'), function () {
+      flMenu = flMenu === f.path ? null : f.path;
+      renderFiles(filesData);
+      var first = $('fllist').querySelector('.flmenu button');
+      if (first) first.focus();
+    });
+    if (!f.dir && /\.pkg$/i.test(f.name)) act('install', 'install', t('flInstall'), function () { flInstall(f); });
+    if (flMenu === f.path) {
+      menu = el('div', 'flmenu');
+      var item = function (op, label) {
+        var b = el('button', 'small', label);
+        b.type = 'button';
+        b.onclick = function () { flMenu = null; flFocus = 'more:' + f.path; renderFiles(filesData); flPickOpen(op, f); };
+        menu.appendChild(b);
+      };
+      menu.setAttribute('role', 'menu');
+      item('copy', t('flCopyTo'));
+      if (f.image) item('unpack', t('flUnpack'));
+    }
+    if (!f.mounted) {
+      row.draggable = true;
+      row.ondragstart = function (e) { flDrag = f; try { e.dataTransfer.setData('text/plain', f.path); } catch (x) {} };
+      row.ondragend = function () { flDrag = null; };
+    }
+  }
+  if (f.dir) {
+    act('chevron', 'open', t('flOpen'), function () { loadFiles(f.path); });
+    if (here) flDropTarget(row, f.path);
+  } else {
+    // An invisible chevron slot, so file and folder rows keep their buttons in one column.
+    var sp = acts.appendChild(el('button', 'small fla flsp'));
+    sp.type = 'button';
+    sp.tabIndex = -1;
+    sp.disabled = true;
+    sp.setAttribute('aria-hidden', 'true');
+    sp.appendChild(flIcon('chevron'));
+  }
+  row.appendChild(acts);
+  row.appendChild(el('span', 'flsize', f.total != null ? t('flFree', { free: gb(f.free), total: gb(f.total) }) : f.dir ? '' : f.size < 1048576 ? Math.ceil(f.size / 1024) + ' KB' : fmtSize(f.size)));
+  if (menu) row.appendChild(menu);
+  return row;
+}
+function renderFiles(d) {
+  var list = d && Array.isArray(d.entries) ? d.entries : [], here = d && d.path || '';
+  // The focused control's key, so a reload keeps the focus on its row.
+  var a = document.activeElement, fk = a && $('files').contains(a) ? a.getAttribute('data-fl') : null;
+  var q = flFilter.toLowerCase(), box = $('fllist'), dirs = 0;
+  var shown = flSort(list).filter(function (f) { return !q || (f.name || f.path).toLowerCase().indexOf(q) >= 0; });
+  Array.prototype.forEach.call(box.querySelectorAll('input'), function (i) { i.onblur = null; });
+  box.textContent = '';
+  if (flEdit && flEdit.mk && here) box.appendChild(flRow({ mk: true, dir: true, name: t('flNewName'), path: '' }, here));
+  shown.forEach(function (f) { if (f.dir) dirs++; box.appendChild(flRow(f, here)); });
+  flToolbar(here);
+  setText($('flfree'), d && d.free != null ? t('flFree', { free: gb(d.free), total: gb(d.total) }) : '');
+  $('flup').disabled = !(d && here && d.parent != null);
+  $('flmk').hidden = !here;
+  setText($('flcount'), d ? t('flCount', { d: dirs, f: shown.length - dirs }) : '');
+  $('flempty').hidden = !d || !!list.length;
+  $('fltrunc').hidden = !(d && d.truncated);
+  setText($('fltrunc'), d && d.truncated ? t('flTruncated', { n: list.length }) : '');
+  $('flmounted').hidden = !list.some(function (f) { return f.mounted; });
+  flRenderTree();
+  var inp = box.querySelector('input');
+  if (inp) {
+    var f0 = inp.parentNode._f;
+    inp.focus();
+    inp.setSelectionRange(0, f0.dir ? f0.name.length : stemOf(f0.name).length);
+    return;
+  }
+  var key = flFocus || fk;
+  flFocus = null;
+  if (key != null || noFocus()) {
+    var btns = driveButtons('files'), same = btns.filter(function (b) { return b.getAttribute('data-fl') === key; })[0];
+    if (same) same.focus(); else if (key != null && btns[0]) btns[0].focus();
+  }
+}
+function flList(dir) {
+  return fetch('/api/files/list', { method: 'POST', body: dir || '' }).then(function (r) {
+    if (!r.ok) return r.text().then(function (m) { throw new Error(m || 'HTTP ' + r.status); });
+    return r.json();
+  });
+}
+async function loadFiles(dir) {
+  var req = ++filesReq;
+  try {
+    var d = await flList(dir);
+    if (req !== filesReq) return;
+    live($('flmsg'), null);
+    if ((d.path || '') !== filesDir) { flFilter = ''; $('flfilter').value = ''; }
+    filesDir = d.path || '';
+    filesData = d;
+    flEdit = flMenu = null;
+    flCache[filesDir] = flSort((d.entries || []).filter(function (e) { return e.dir; }));
+    renderFiles(d);
+    flFillTrail(req);
+  } catch (e) {
+    if (req === filesReq) live($('flmsg'), function () { return t('flLoadFailed', { error: e.message }); });
+  }
+}
+// The tree's upper levels, fetched once each (a failed one just stays collapsed to its trail entry).
+async function flFillTrail(req) {
+  var tr = flTrail(filesDir);
+  for (var i = 0; i < tr.length - 1; i++) {
+    if (flCache[tr[i]]) continue;
+    var d;
+    try { d = await flList(tr[i]); } catch (e) { continue; }
+    if (req !== filesReq) return;
+    flCache[tr[i]] = flSort((d.entries || []).filter(function (x) { return x.dir; }));
+    flRenderTree();
+  }
+}
+function filesFail(why) { live($('flmsg'), function () { return t('flFailed', { error: why }); }); }
+async function startFilesJob(op, from, to, replace) {
+  live($('flmsg'), null);
+  try {
+    var r = await fetch('/api/files/job', { method: 'POST', body: JSON.stringify({ op: op, from: from, to: to, replace: !!replace }) });
+    if (!r.ok) { filesFail((await r.text()) || 'HTTP ' + r.status); return; }
+  } catch (e) { setBanner('offline', true); return; }
+  pollFilesJob();
+}
+// Copy, move and unpack into folder `dir`; an existing target of the same kind is replaced once confirmed.
+async function flSend(op, f, dir) {
+  var to = joinPath(dir, op === 'unpack' ? stemOf(f.name) : f.name), there = null;
+  if (to === f.path) { filesFail(t('flSame')); return; }
+  if (op !== 'unpack') {
+    try { there = (await flList(dir)).entries.filter(function (e) { return e.name.toLowerCase() === f.name.toLowerCase(); })[0]; } catch (e) { there = null; }
+  }
+  if (there && !!there.dir === !!f.dir && !there.link && !there.mounted) {
+    ask(t('flReplaceTitle', { name: there.name }), t('flReplaceText', { name: there.name, dir: dir }), t('flReplace'), function () {
+      startFilesJob(op, f.path, joinPath(dir, there.name), true);
+    });
+  } else startFilesJob(op, f.path, to, false);
+}
+function flDelete(f) {
+  ask(t('flDelTitle', { name: f.name }), t('flDelText', { path: f.path }), t('flDelete'), function () { startFilesJob('delete', f.path, ''); });
+}
+async function flInstall(f) {
+  live($('flmsg'), null);
+  try {
+    var r = await fetch('/api/install', { method: 'POST', body: f.path });
+    if (!r.ok) { var m = (await r.text()) || 'HTTP ' + r.status; live($('flmsg'), function () { return m; }); return; }
+  } catch (e) { setBanner('offline', true); return; }
+  openInstall();
+  loadInstall();
+}
+function flStartRename(f) { flMenu = null; flEdit = { path: f.path }; renderFiles(filesData); }
+function flEditKey(e, f, inp) {
+  e.stopPropagation();
+  var k = e.key || KEYS[e.keyCode];
+  if (k === 'Escape') { inp.onblur = null; flEdit = null; flFocus = f.mk ? 'mk:' : 'open:' + f.path; renderFiles(filesData); }
+  else if (k === 'Enter') { inp.onblur = null; flCommit(f, inp.value.trim()); }
+}
+async function flCommit(f, name) {
+  if (!f.mk && name === f.name) { flEdit = null; flFocus = 'open:' + f.path; renderFiles(filesData); return; }
+  if (!flNameOk(name)) { filesFail(t('flNameBad')); return; }
+  live($('flmsg'), null);
+  try {
+    var r = f.mk ? await fetch('/api/files/mkdir', { method: 'POST', body: joinPath(filesDir, name) })
+      : await fetch('/api/files/rename', { method: 'POST', body: JSON.stringify({ path: f.path, name: name }) });
+    if (!r.ok) { filesFail((await r.text()) || 'HTTP ' + r.status); return; }
+  } catch (x) { setBanner('offline', true); return; }
+  flFocus = 'open:' + joinPath(filesDir, name);
+  flCache = {};
+  loadFiles(filesDir);
+}
+// ---- the folder picker (Move to, Copy to, Unpack) ----
+function flPickTitle() { if (flPick) setText($('flpicktitle'), t('flPick' + flPick.op, { name: flPick.f.name })); }
+function flPickOpen(op, f) {
+  flPick = { op: op, f: f, d: null, req: 0, opener: document.activeElement };
+  flPickTitle();
+  setText($('flpickmsg'), '');
+  $('flpickok').disabled = true;
+  $('flpick').hidden = false;
+  syncInert();
+  flPickLoad(filesDir);
+}
+async function flPickLoad(dir) {
+  var p = flPick, req = ++p.req;
+  try {
+    var d = await flList(dir);
+    if (flPick !== p || req !== p.req) return;
+    p.d = d;
+    setText($('flpickmsg'), '');
+    flPickRender(true);
+  } catch (e) { if (flPick === p) setText($('flpickmsg'), e.message); }
+}
+function flPickRender(focus) {
+  var p = flPick, d = p.d, path = d.path || '', box = $('flpicklist');
+  flCrumbBar($('flpickpath'), path, flPickLoad);
+  flBmBtn($('flpickbm'), path);
+  flChips($('flpickchips'), flPickLoad, path);
+  box.textContent = '';
+  var row = function (icon, text, to) {
+    var b = el('button', 'flpr');
+    b.type = 'button';
+    b.appendChild(flIcon(icon));
+    b.appendChild(el('span', 'flnm', text));
+    b.onclick = function () { flPickLoad(to); };
+    box.appendChild(b);
+  };
+  if (path && d.parent != null) row('up', t('flParent'), d.parent);
+  flSort(d.entries || []).forEach(function (e) { if (e.dir && e.path !== p.f.path) row(path ? 'folder' : 'drive', path ? e.name : driveLabel(e.path), e.path); });
+  $('flpickok').disabled = !path;
+  if (focus) { var first = box.querySelector('button') || $('flpickok'); first.focus(); }
+}
+function flPickClose() {
+  var o = flPick && flPick.opener;
+  flPick = null;
+  $('flpick').hidden = true;
+  syncInert();
+  if (o && document.body.contains(o) && !o.disabled) o.focus();
+  else if (driveButtons('files')[0]) driveButtons('files')[0].focus();
+}
+function flPickButtons() {
+  return Array.prototype.filter.call($('flpick').querySelectorAll('button'), function (b) { return b.offsetWidth > 0 && !b.disabled; });
+}
+$('flpickno').onclick = flPickClose;
+$('flpickok').onclick = function () {
+  var p = flPick, dir = p.d.path;
+  flPickClose();
+  flSend(p.op, p.f, dir);
+};
+$('flpickbm').onclick = function () { if (flPick && flPick.d && flPick.d.path) { flBmSet(flBmToggle(flBmGet(), flPick.d.path)); flBmRefresh(); } };
+// ---- keyboard inside the Files screen ----
+function flItems(g) {
+  return Array.prototype.filter.call(g.querySelectorAll('button, input'), function (b) { return b.offsetWidth > 0 && !b.disabled; });
+}
+// Tree: Up/Down walk it, Right enters the table. Table: Left/Right walk a row (or a toolbar line), Up/Down the same column of the next line.
+function moveInFiles(t, k) {
+  var cur = document.querySelector('#fltree .cur'), tl = flItems($('fltree')), i = tl.indexOf(t);
+  if (i >= 0) {
+    if (k === 'ArrowUp') (tl[i - 1] || $('flrefresh')).focus();
+    else if (k === 'ArrowDown') { if (tl[i + 1]) tl[i + 1].focus(); }
+    else if (k === 'ArrowRight') { var m = flItems($('flmain'))[0]; if (m) m.focus(); }
+    else focusRail();
+    return;
+  }
+  var g = $('flmain').contains(t) && t.closest('.flrow, .fltools, .flchips');
+  if (!g) { moveInDrives(t, k, 'files'); return; }
+  var items = flItems(g), n = items.indexOf(t), menu = t.closest('.flmenu');
+  if (menu) { var mi = flItems(menu), mj = mi.indexOf(t) + (k === 'ArrowUp' || k === 'ArrowLeft' ? -1 : 1); if (mi[mj]) mi[mj].focus(); return; }
+  if (k === 'ArrowLeft' || k === 'ArrowRight') {
+    var s = items[n + (k === 'ArrowLeft' ? -1 : 1)];
+    if (s) s.focus(); else if (k === 'ArrowLeft') (cur || tl[0] || $('flrefresh')).focus();
+    return;
+  }
+  var gs = Array.prototype.filter.call($('flmain').querySelectorAll('.fltools, .flchips, .flrow'), function (x) { return flItems(x).length; });
+  var ng = gs[gs.indexOf(g) + (k === 'ArrowUp' ? -1 : 1)];
+  if (ng) { var ni = flItems(ng); ni[Math.min(n, ni.length - 1)].focus(); }
+  else if (k === 'ArrowUp') $('flrefresh').focus();
+}
+// Delete key and F2 act on the focused row.
+function flRowKey(t, k) {
+  var row = t.closest && t.closest('.flrow'), f = row && row._f;
+  if (!f || !f.path || f.mounted || !filesData || !filesData.path) return false;
+  if (k === 'F2') flStartRename(f); else flDelete(f);
+  return true;
+}
+document.addEventListener('click', function (e) {
+  if (flMenu && !e.target.closest('.flmenu, [data-fl^="more:"]')) { flMenu = null; renderFiles(filesData); }
+});
+$('flfilter').oninput = function () { flFilter = this.value; renderFiles(filesData); };
+$('flfilter').onkeydown = function (e) {
+  if ((e.key || KEYS[e.keyCode]) === 'Escape' && this.value) { e.stopPropagation(); this.value = ''; flFilter = ''; renderFiles(filesData); }
+};
+function renderFilesJob() {
+  var j = filesJob;
+  $('fljob').hidden = !j;
+  if (!j) return;
+  var run = j.state === 'running', pct = j.total_bytes ? j.done_bytes / j.total_bytes : j.total_files ? j.done_files / j.total_files : 0;
+  pct = Math.max(0, Math.min(100, Math.floor(pct * 100)));
+  if (j.state === 'done') pct = 100;
+  setText($('fljname'), t('flJob' + j.op) + ' ' + baseName(j.from));
+  setText($('fljsub'), run ? j.current : j.to || j.from);
+  $('fljphase').className = 'ijob-phase' + (j.state === 'error' ? ' err' : '');
+  setText($('fljphase'), run ? '' : t('flState' + j.state.charAt(0).toUpperCase() + j.state.slice(1)));
+  $('fljphase').hidden = run;
+  $('fljfill').style.width = pct + '%';
+  setText($('fljnums'), j.error || (j.total_bytes ? t('iBytes', { done: gb(j.done_bytes), total: gb(j.total_bytes) }) + ' · ' : '') + (j.error ? '' : t('flFiles', { done: j.done_files, total: j.total_files })));
+  setText($('fljpct'), j.error ? '' : pct + '%');
+  $('fljcancel').hidden = !run;
+}
+// Polled once a second while a job runs; the folder reloads when it ends.
+async function pollFilesJob() {
+  clearTimeout(filesTimer);
+  var was = filesBusy();
+  try {
+    var r = await fetch('/api/files/job');
+    if (r.ok) filesJob = await r.json();
+  } catch (e) { setBanner('offline', true); }
+  renderFilesJob();
+  // Two overlapping calls (setView, startFilesJob) must not leave two timer chains.
+  clearTimeout(filesTimer);
+  if (filesBusy()) filesTimer = setTimeout(pollFilesJob, 1000);
+  else if (was) { flCache = {}; loadFiles(filesDir); schedule(200); }
+}
+$('flrefresh').onclick = function () { flCache = {}; loadFiles(filesDir); };
+$('flup').onclick = function () { if (filesData && filesData.parent != null) loadFiles(filesData.parent); };
+$('flbm').onclick = function () { if (filesDir) { flBmSet(flBmToggle(flBmGet(), filesDir)); flBmRefresh(); } };
+$('fljcancel').onclick = function () { fetch('/api/files/cancel', { method: 'POST' }).then(pollFilesJob, pollFilesJob); };
+$('flmk').onclick = function () { flEdit = { mk: true }; renderFiles(filesData); };
+// Circle / Backspace: one folder up.
+function filesBack() { loadFiles(filesData.parent || ''); }
 $('m-hide').onclick = function () {
   var g = openTid && findGame(openTid);
   if (!g) return;
@@ -4613,7 +5655,7 @@ $('bpall').onclick = function () {
 };
 function driveButtons(id) {
   var at = '#' + (id || 'drivelist');
-  return Array.prototype.slice.call(document.querySelectorAll(at + ' button, ' + at + ' input[type="checkbox"]'))
+  return Array.prototype.slice.call(document.querySelectorAll(at + ' button, ' + at + ' input[type="checkbox"], ' + at + ' input[type="text"]'))
     .filter(function (b) { return b.offsetWidth > 0 && !b.disabled; });
 }
 function setDriveFilter(mount) {
@@ -4967,9 +6009,10 @@ function modalOpen() { return !$('modal').hidden; }
 // PS browser drives its own cursor, so only inert keeps it out of the layers behind the top one (as SMP does).
 function syncInert() {
   if (!PS) return;
-  var dialog = !$('confirm').hidden, below = dialog || modalOpen();
+  var dialog = !$('confirm').hidden, below = dialog || modalOpen() || !$('flpick').hidden;
   ['.rail', '.banners', 'main'].forEach(function (q) { document.querySelector(q).inert = below; });
   $('modal').inert = dialog && modalOpen();
+  $('flpick').inert = dialog;
 }
 function closeModal() {
   sizesRequest++;
@@ -5012,17 +6055,14 @@ function renderModal() {
   setText(st, status);
   st.className = 'tag m-status' + (g.status === 'ready' ? ' green' : '');
   setText($('m-type'), installed ? t(g.retail ? 'typeInstRetail' : 'typeInstFpkg') : badgeText(g) + ' (' + g.kind + ')');
-  // [label, value, kind]: 'mono' for paths, 'wide' for a path that takes the whole row. The fields
-  // fill two columns row by row.
-  // A duplicate has no cache of its own (the title's is the library copy's): no cache rows.
+  // [label, value, kind]: 'mono' for paths, 'wide' for a full-row path; two columns, row by row.
+  // A duplicate uses the library copy's cache: no cache rows.
   var dup = g.status === 'duplicate';
   var rows = [[t(installed ? 'fInstalledOn' : 'fDrive'), driveLabel(g.drive)], [t('fBackport'), backport]];
   if (!dup) rows.push([t('fCacheSize'), fmtSize(g.cache_size)], [t('fCacheBuilt'), fmtTime(g.cache_built)]);
-  // Path | cache path as the third pair (cache path under cache built).
   rows.push([t('fPath'), g.image || g.path || '—', 'mono']);
   if (!dup) rows.push([t('fCachePath'), (state.cache && state.cache.path ? state.cache.path : '/data/krakenmount/caches') + '/' + g.title_id, 'mono']);
-  // The last crash of this title (crashes.json, the console's crash folder).
-  // A Kraken source of an installed title is listed under it: the installed copy wins.
+  // Kraken sources of an installed title are listed under it (the installed copy wins).
   if (installed) allGames().forEach(function (d) {
     if (d.title_id === g.title_id && d.status === 'duplicate') rows.push([t('fAlsoFound'), d.path + ' ' + t('alsoFoundWhy'), 'wide']);
   });
@@ -5074,11 +6114,8 @@ function renderModal() {
   $('m-playgo-row').hidden = retail || !(g.playgo === true || g.playgo_off) || (g.kind !== 'pkg' && !!g.overlay_off);
   if (!pg._busy) pg.checked = !g.playgo_off;
   pg.disabled = !!pg._busy || g.status === 'duplicate' || g.status === 'building';
-  // The ampr-emu-ng switch: installed games and plain folders with inject_ampr (ng_off is null on
-  // the others: zstd/LZ4 folders and pkg games cannot start without it). A folder with its overlay off
-  // gets no ampr-emu-ng anyway.
-  // An installed FPKG that carries its own ampr emulator: always through ampr-emu-ng (ng_forced),
-  // the switch locked on and its hint highlighted.
+  // The ampr-emu-ng switch: ng_off is null where ng is required (zstd/LZ4, pkg); none for a folder with
+  // its overlay off. ng_forced (an installed FPKG with its own ampr emulator) locks it on.
   var ng = $('m-ng'), ngHint = $('m-ng-hint'), ngKey = g.ng_forced ? 'ngForcedHint' : g.kind === 'folder' ? 'ngFolderHint' : 'ngHint';
   ngHint.className = g.ng_forced ? 'hint forced' : 'hint';
   $('m-ng-row').hidden = retail || g.ng_off == null || (g.kind === 'folder' && !!g.overlay_off);
@@ -5384,8 +6421,10 @@ async function poll() {
   } catch (e) {
     if (window.console) console.error(e);
   }
-  if (!stopped) schedule(2000);
+  // A hidden page (another tab, a game in front) polls slowly; visibilitychange polls at once.
+  if (!stopped) schedule(document.hidden ? 15000 : 2000);
 }
+document.addEventListener('visibilitychange', function () { if (!document.hidden) schedule(0); });
 
 // The new copy had 2 minutes to answer with its version (polls failing or not): show the error.
 function updTimedOut() {
@@ -5396,7 +6435,6 @@ function updTimedOut() {
 }
 // The self-update notice (state.update). Later hides it until the page reloads.
 // from: the running version when Update was pressed; a poll that sees another version reloads the page.
-// ponytail: no time limit; a new copy that never starts leaves "Updating..." under the offline banner.
 var upd = { v: '', hidden: false, busy: false, error: '', from: null };
 function renderUpdate() {
   var u = state && state.update;
@@ -5453,13 +6491,14 @@ function moveInBanner(btn, key) {
 
 // ---- chunk 3: settings, log, views, keys ----
 var BOOLS = ['inject_ampr', 'ampr_installed', 'add_emulators', 'ampr_auto_update', 'install_delete_source', 'backports', 'auto_remove_missing', 'notify', 'log', 'debug'];
-var NUMS = ['scan_interval_seconds', 'stability_wait_seconds', 'auto_remove_delay_seconds', 'low_space_gb'];
+var NUMS = ['scan_interval_seconds', 'stability_wait_seconds', 'scan_depth', 'auto_remove_delay_seconds', 'low_space_gb'];
 var settingsRequest = 0;
 function fillSettings(v) {
   $('f_scanpath').value = (v.scanpath || []).join('\n');
   BOOLS.forEach(function (k) { $('f_' + k).checked = v[k] === true || v[k] === 1; });
   NUMS.forEach(function (k) { $('f_' + k).value = v[k] == null ? '' : v[k]; });
   $('i_del').checked = v.install_delete_source === true;
+  $('f_web_ui').value = v.web_ui || 'all';
 }
 function readSettings() {
   var v = {
@@ -5577,6 +6616,7 @@ NUMS.concat(['scanpath']).forEach(function (k) {
   f.onblur = function () { if (typeTimer) commitForm(); };
 });
 BOOLS.forEach(function (k) { $('f_' + k).onchange = commitForm; });
+$('f_web_ui').onchange = function () { putSettings({ web_ui: this.value }); };
 // Not a setting: POST /api/scanning, in memory until the payload restarts (State::scan_off).
 $('f_scan_off').onchange = async function () {
   var box = this, off = box.checked;
@@ -5888,13 +6928,16 @@ function setView(v) {
   var tabs = document.querySelectorAll('.nav .seg-opt');
   for (var i = 0; i < tabs.length; i++) {
     var on = tabs[i].getAttribute('data-view') === v;
-    tabs[i].setAttribute('aria-selected', String(on));
+    // The Scan rules tab is hidden: Settings stays the selected rail item while Scan rules is open.
+    tabs[i].setAttribute('aria-selected', String(on ? v !== 'rules' : v === 'rules' && tabs[i].id === 'tab-settings'));
     $(tabs[i].getAttribute('aria-controls')).hidden = !on;
   }
   if (opening) { loadSettings(); if (v === 'settings') loadQr(); }
   if (opening && v === 'fan') { renderFanCfg(); loadFan(); }
   else if (v === 'library') settingsRequest++;
   if (v === 'hiddengames') { live($('hdmsg'), null); loadHidden(); }
+  if (v === 'rules') loadRules(rulesDir);
+  if (v === 'files') { loadFiles(filesDir); pollFilesJob(); }
   if (v === 'install') loadInstall();
   renderInstallTab();
   saveNav();
@@ -5964,7 +7007,7 @@ function moveInDrives(t, key, id) {
   if (i < 0) return;
   if (key === 'ArrowRight' || key === 'ArrowLeft') {
     var sib = key === 'ArrowLeft' ? t.previousElementSibling : t.nextElementSibling;
-    if (sib && sib.tagName === 'BUTTON' && !sib.hidden && !sib.disabled) sib.focus();
+    if (sib && (sib.tagName === 'BUTTON' || sib.tagName === 'INPUT') && !sib.hidden && !sib.disabled) sib.focus();
     else if (key === 'ArrowLeft') focusRail();
   } else if (list[i + (key === 'ArrowUp' ? -1 : 1)]) list[i + (key === 'ArrowUp' ? -1 : 1)].focus();
   else if (key === 'ArrowUp' && bannerButtons().length) bannerButtons()[0].focus();
@@ -5985,6 +7028,8 @@ function enterView() {
   if (!$('drives').hidden) { if (driveButtons()[0]) driveButtons()[0].focus(); }
   else if (!$('backports').hidden) { if (driveButtons('backports')[0]) driveButtons('backports')[0].focus(); }
   else if (!$('hiddengames').hidden) { if (driveButtons('hiddengames')[0]) driveButtons('hiddengames')[0].focus(); }
+  else if (!$('rules').hidden) { if (driveButtons('rules')[0]) driveButtons('rules')[0].focus(); }
+  else if (!$('files').hidden) { if (driveButtons('files')[0]) driveButtons('files')[0].focus(); }
   else if (!$('install').hidden) { if (driveButtons('install')[0]) driveButtons('install')[0].focus(); }
   else if (!$('fan').hidden) { if (fields('fan')[0]) fields('fan')[0].focus(); }
   else if ($('library').hidden) fields()[0].focus(); else focusChip();
@@ -6051,7 +7096,7 @@ function keepTabInside(e, list) {
     list[e.shiftKey ? list.length - 1 : 0].focus();
   }
 }
-var KEYS = { 8: 'Backspace', 27: 'Escape', 37: 'ArrowLeft', 38: 'ArrowUp',
+var KEYS = { 8: 'Backspace', 13: 'Enter', 27: 'Escape', 46: 'Delete', 113: 'F2', 37: 'ArrowLeft', 38: 'ArrowUp',
   39: 'ArrowRight', 40: 'ArrowDown', 118: 'F7', 119: 'F8' };
 document.addEventListener('keydown', function (e) {
   // Old WebKit may leave e.key empty; PS5 L2/R2 arrive as F7/F8.
@@ -6063,9 +7108,21 @@ document.addEventListener('keydown', function (e) {
   if (!$('confirm').hidden) {
     if (k === 'Escape' || (k === 'Backspace' && !typing)) { e.preventDefault(); $('cno').click(); return; }
     if (k === 'Tab') { keepTabInside(e, [$('cno'), $('cyes')]); return; }
+    if (typing && (k === 'ArrowLeft' || k === 'ArrowRight')) return;
     if (arrow && !PS) {
       e.preventDefault();
       (document.activeElement === $('cno') ? $('cyes') : $('cno')).focus();
+    }
+    return;
+  }
+  if (!$('flpick').hidden) {
+    if (k === 'Escape' || (k === 'Backspace' && !typing)) { e.preventDefault(); flPickClose(); return; }
+    var pb = flPickButtons();
+    if (k === 'Tab') { keepTabInside(e, pb); return; }
+    if (arrow && !PS) {
+      e.preventDefault();
+      var pi = pb.indexOf(document.activeElement), pd = k === 'ArrowLeft' || k === 'ArrowUp' ? -1 : 1;
+      pb[(pi + pd + pb.length) % pb.length].focus();
     }
     return;
   }
@@ -6080,6 +7137,21 @@ document.addEventListener('keydown', function (e) {
   }
   if (k === 'Escape' && t === $('q') && t.value) { e.preventDefault(); t.value = ''; setQuery(''); return; }
   if (k === '/' && !typing && !$('library').hidden) { e.preventDefault(); $('q').focus(); return; }
+  if ((k === 'Escape' || (k === 'Backspace' && !typing)) && !$('rules').hidden) {
+    e.preventDefault(); rulesBack(); return;
+  }
+  if (!$('files').hidden && flMenu && (k === 'Escape' || (k === 'Backspace' && !typing))) {
+    e.preventDefault();
+    var mp = flMenu;
+    flMenu = null;
+    flFocus = 'more:' + mp;
+    renderFiles(filesData);
+    return;
+  }
+  if (!$('files').hidden && !typing && (k === 'Delete' || k === 'F2') && flRowKey(t, k)) { e.preventDefault(); return; }
+  if ((k === 'Escape' || (k === 'Backspace' && !typing)) && !$('files').hidden && filesData && filesData.path) {
+    e.preventDefault(); filesBack(); return;
+  }
   if (k === 'Escape' || (k === 'Backspace' && !typing)) {
     if ($('library').hidden) { e.preventDefault(); setView('library'); $('tab-library').focus(); }
     return;
@@ -6098,6 +7170,11 @@ document.addEventListener('keydown', function (e) {
   if ($('drives').contains(t)) { e.preventDefault(); moveInDrives(t, k); return; }
   if ($('backports').contains(t)) { e.preventDefault(); moveInDrives(t, k, 'backports'); return; }
   if ($('hiddengames').contains(t)) { e.preventDefault(); moveInDrives(t, k, 'hiddengames'); return; }
+  if ($('rules').contains(t)) { e.preventDefault(); moveInDrives(t, k, 'rules'); return; }
+  if ($('files').contains(t)) {
+    if (t.type === 'text' && (k === 'ArrowLeft' || k === 'ArrowRight')) return;
+    e.preventDefault(); moveInFiles(t, k); return;
+  }
   if ($('install').contains(t)) { e.preventDefault(); moveInDrives(t, k, 'install'); return; }
   if (t === $('q')) {
     if (k === 'ArrowDown' && cards().length) { e.preventDefault(); cards()[0].focus(); }
@@ -6115,9 +7192,9 @@ document.addEventListener('keydown', function (e) {
 
 });
 document.addEventListener('focusin', function (e) {
-  var top = !$('confirm').hidden ? $('confirm') : modalOpen() ? $('modal') : null;
+  var top = !$('confirm').hidden ? $('confirm') : !$('flpick').hidden ? $('flpick') : modalOpen() ? $('modal') : null;
   if (top && !top.contains(e.target))
-    (top === $('confirm') ? $('cno') : $('m-close')).focus();
+    (top === $('confirm') ? $('cno') : top === $('flpick') ? $('flpickno') : $('m-close')).focus();
 });
 
 // Everything on screen in the current language: static markup, then what the last state drew.
@@ -6127,7 +7204,7 @@ function renderAll() {
   applyUi(uiNow);
   fillLangSelect();
   setText($('logtoggle'), t(logOpen ? 'hideLog' : 'showLog'));
-  ['offline', 'lowspace', 'paused', 'smsg', 'fmsg', 'eject', 'amprstatus', 'amprmsg', 'hdmsg', 'imsg'].forEach(function (id) { if ($(id)._live) live($(id), $(id)._live); });
+  ['offline', 'lowspace', 'paused', 'smsg', 'fmsg', 'eject', 'amprstatus', 'amprmsg', 'hdmsg', 'srmsg', 'flmsg', 'imsg'].forEach(function (id) { if ($(id)._live) live($(id), $(id)._live); });
   renderUpdate();
   if (state) {
     var games = Array.isArray(state.games) ? state.games : [];
@@ -6135,6 +7212,10 @@ function renderAll() {
     renderStorage(state.drives);
     renderBackports(games);
     renderHidden(hiddenList);
+    if (rulesData) renderRules(rulesData);
+    if (filesData) { renderFiles(filesData); renderFilesJob(); }
+    flPickTitle();
+    if (flPick && flPick.d) flPickRender(false);
     renderInstall();
     renderGrid(games);
     if (modalOpen()) { renderModal(); if ($('m-legend')._redo) $('m-legend')._redo(); }

@@ -43,10 +43,13 @@ sandbox. Web UI on port 8097 (opened from the "Kraken Mount" home-screen tile).
 | `src/launch.rs` | launch watcher: the fakelib overlay, writable `/app0`, `/app0/kraken` |
 | `src/launch/nsfs.rs` | NSFS redirects of an installed game's backport loose files into the sandbox /app0 |
 | `src/web.rs`, `src/ui.html` | HTTP server and the single-file UI |
+| `src/files.rs` | Files tab: browse, mkdir, copy/move/unpack/delete jobs, refusals |
 | `src/sys.rs` | log, toasts, mount syscalls, kstuff probe |
 | `src/net.rs` | HTTPS GET over the console's sceHttp/sceSsl (ampr-emu-ng auto-update, self-update) |
+| `src/shutdown.rs` | console shutdown and rest-mode watch, release_all (title stacks, then images; also the UI's Stop) |
+| `src/fan.rs` | Fan tab: the `/dev/icc_fan` target temperature, SoC/CPU/M.2 temperatures (`fan_*` settings, `GET /api/fan`) |
 | `src/update.rs` | self-update: latest Kraken Mount release checked at start, `/api/self_update` sends it to elfldr |
-| `src/i18n.rs` | toast texts in the console language (the UI's 11 languages) |
+| `src/i18n.rs` | toast texts in the console language (27 languages; the UI has 11) |
 | `crates/kraken-mount-pkg` | FPKG reader and its Kraken decoder (`decoder` module) |
 | `ps5/` | Docker build, linker, C shims (`compat.c` holds PS5 libc adapters, `appdb.c` writes app.db through the SQLite amalgamation the Dockerfile fetches) |
 | `ps5/installer.c` | `sceAppInstUtilInstallByPackage` with the creds swap (port of dump-forge `forge_pkg_install`), status, cancel, one AppInstUtil lock |
@@ -55,12 +58,13 @@ sandbox. Web UI on port 8097 (opened from the "Kraken Mount" home-screen tile).
 
 ## Build and check
 
-- Fast check (host, no Docker): `cargo check --offline --target x86_64-unknown-freebsd`. Must be 0 errors and
+- Fast check (host, no Docker): `RUSTFLAGS=-Dwarnings cargo check --workspace --locked --target x86_64-unknown-freebsd` (as CI). Must be 0 errors and
   0 warnings.
 - Payload: `ps5/build.sh` (Docker, two stages: stage 1 is the saved copy, stage 2 embeds it) ->
   `target/ps5/kraken-mount.elf`. A link error like `undefined symbol: X@FBSD_1.0` means the PS5 libc
-  lacks that versioned symbol: add an adapter in `ps5/compat.c` (see `statfs`, `getmntinfo`).
-- The crate builds only for the PS5/FreeBSD target, so there is no `cargo test`. For non-trivial logic,
+  lacks that versioned symbol: add an adapter in `ps5/compat.c` (see `statfs`).
+- The main crate builds only for the PS5/FreeBSD target, so it has no `cargo test`; the pkg crate's tests run on
+  the host (`cargo test -p kraken-mount-pkg --locked`, also in CI). For non-trivial logic in the main crate,
   copy the pure functions into a scratch file, compile with `rustc` on the host and assert on a fake
   directory (done for the cache rebuild logic). UI script: extract the `<script>` and run `node --check`.
 

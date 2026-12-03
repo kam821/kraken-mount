@@ -17,6 +17,11 @@ only into a cache's `fakelib/`, never into `/data/krakenmount/ampr/`.
 - **FPKG**: a dump-forge debug `.pkg` file directly in a scan root.
   Sparse layout extents (holes: a kind-0x40 boundary up to the next boundary) are read as zeros.
 - **Folder**: a directory directly in a scan root with `eboot.bin` and `sce_sys/param.json`.
+  Letter case (`scan::ci_path`, SMP `resolve_sce_sys_file`): every read of a source's `sce_sys` file (game-folder
+  check, `param.json`, the cache inputs, register's copies, `/icon` and `/pic`, an image's probe and mount
+  check) takes the exact name first (one stat), else each path part in any ASCII case (one readdir per
+  part). `eboot.bin` stays exact, as SMP (`EBOOT.BIN` is no game). A pkg's own entries are looked up exact.
+  Register's copies write lowercase names; of two names that differ only in case, the lowercase one is copied.
   Packing: `ampr_zstd.index` present = zstd, else `ampr_assets.index` = lz4, else plain.
 - **Image**: a `.exfat` (exfatfs), `.ffpkg` (UFS), `.ffpfs` (PFS) or `.ffpfsc` (PFS container holding
   one more image) file, any case, directly in a scan root (or one folder below, as the others), as made by
@@ -42,21 +47,29 @@ only into a cache's `fakelib/`, never into `/data/krakenmount/ampr/`.
   | `.ffpfsc` (outer) | 9 (AcO) | 4096 | sector | 0x1c | RDONLY |
   | PFS inside `.ffpfsc` | 8 (AcI) | 4096 | sector | 0x1c | RDONLY |
 
+  The default sector is the image's `image_sector` setting (by file name, any case; SMP's), else the table's.
   A non-nested image takes the backing filesystem's block size (statfs `f_bsize`, else `f_iosize`) as sector
-  when smaller than the default. Attach: `/dev/lvdctl` ioctl `0xC0286D00` (V0, one file layer, no bitmap);
+  when smaller than that. Attach: `/dev/lvdctl` ioctl `0xC0286D00` (V0, one file layer, no bitmap);
   wait up to 10 s for `/dev/lvdN`.
-- nmount options (SMP's, without `errmsg`/`force`): ufs `budgetid=game,async,noatime,automounted`;
+- nmount options (SMP's, without `force`; `sys::nmount_opt` passes SMP's `errmsg` buffer for every nmount, its text added to the error): ufs `budgetid=game,async,noatime,automounted`;
   exfatfs `budgetid=game,large=yes,timezone=static,async,noatime,ignoreacl,automounted`; pfs (both PFS
   formats) `sigverify=0,mkeymode=AC,budgetid=game,playgo=0,disc=0,ekpfs=<64 zeros>,async,noatime,automounted`.
   Mount point `/mnt/krakenmount/[pfsc_]<stem>_<fnv1a32(image path)>` (stem: 27 ASCII alnum/`-`/`_` at
-  most; `pfsc_` for a `.ffpfsc`), verified by statfs (mounted from `/dev/lvdN`). Any failure detaches the unit.
+  most; `pfsc_` for a `.ffpfsc`), verified by statfs (mounted from `/dev/lvdN`). Cluster check (SMP `validate_mounted_image`): a mounted
+  filesystem block (`f_bsize`, else `f_iosize`) below the LVD sector is refused (unmounted, an error naming
+  the `image_sector` entry that fits). Any failure detaches the unit (see Release for the detach rules; a unit
+  whose `/dev/lvdN` never appeared is detached unconditionally). A failed unmount of the refused mount detaches
+  nothing: the state file is written so a later release retries it. After `release_all` (`shutdown::stopping`)
+  no image is mounted (an error; checked again after the LVD node wait, then the new unit is detached).
+  A mount of an image whose last unit is still pending detach is deferred (an error, not remembered: tried
+  again next pass).
 - Probe (`src/image/probe.rs`, before any attach): ps5-dump-forge's readers open the image file itself:
   `ps5-dump-forge-pfs` for `.ffpfs` (`PfsSource`) and `.ffpfsc` (`open_ffpfsc`: exactly one image in the
   container's root, `.exfat`/`.ffpkg`/`.ufs2`/`.ffpfs` or `pfs_image.dat`), `ps5upload-fpkg` for `.exfat`
   (`exfat::ExFatSource`) and `.ffpkg` (`ufs2_source::Ufs2Source`). From the file list: the game folder (root
   first, else the first folder directly inside, sorted, with `eboot.bin` + `sce_sys/param.json`) and that
-  folder's `param.json` (at most `MAX_PARAM_BYTES`). One probe per (path, size, mtime), errors included: an
-  image is walked again only when it changes. A probe or `param.json` error is a scan error of the image file;
+  folder's `param.json` (at most `MAX_PARAM_BYTES`). One probe per (path, size, mtime), bad-image errors
+  included (an I/O error is retried next pass): an image is walked again only when it changes. A probe or `param.json` error is a scan error of the image file;
   it is never attached.
 - `.ffpfsc`: the container is mounted, then the inner image the probe named, in that mount (`pfs_image.dat`
   or a name without a known extension is PFS, `.ufs2` is UFS). The game folder is in that inner mount.
@@ -66,8 +79,11 @@ only into a cache's `fakelib/`, never into `/data/krakenmount/ampr/`.
   attached and is remembered per (path, size, mtime): the same file is not attached again for 10 minutes
   (the same scan error is reported meanwhile); a changed file is tried at once.
 - `/data/krakenmount/images/<mount name>` = `<unit>\n<image path>`: a later copy of the payload reuses a
-  live mount of the same image; a dead one (drive unplugged) or someone else's at that path is released
-  and mounted again.
+  live mount of the same image; a dead one (drive unplugged, back after rest mode: statfs fails or its root
+  is unreadable) or someone else's at that path is released and mounted again in the same pass. A dead
+  mount and a failed mount's leftovers are released with the real mount table (`image::release_tree`: the
+  `/system_ex/app/<TID>` stacks on it first); a title with a live `/mnt/sandbox/<TID>_<n>` keeps it. A dead
+  mount that fails to release or remount is tried again next pass, not after the 10 minutes.
 - Scan: an image still being written (stability) is neither probed nor attached; its title id is that of a
   cache whose stamp source is in its mount point. An image whose title id is already held by a source it
   cannot beat (claim's rule; its packing read from the probe: `ampr_zstd.index` / `ampr_assets.index` in the
@@ -79,10 +95,17 @@ only into a cache's `fakelib/`, never into `/data/krakenmount/ampr/`.
   or scan error of this pass, nor holding such a mount, is released by `image::release_tree`: the images
   mounted from inside it first, then the `/system_ex/app/<TID>` stacks on it (`register::unmount_title`,
   never MNT_FORCE), then unmount (never MNT_FORCE), LVD detach (`0xC0286D01`), state file and dir removed.
-  The unit detached is the live mount's `/dev/lvdN`, or the recorded one for a dead mount (still in the mount
-  table, so attached this boot). Nothing mounted there: the record may predate a reboot (its unit now another
-  image's or the system's), so it is dropped without a detach.
-  Busy = logged, retried next pass. So a moved image's cache sees its old folder gone and relinks (`Fresh::Moved`),
+  The unit detached is the live mount's `/dev/lvdN`, or the recorded one for a dead mount only when the mount
+  table still lists the mount point from that `/dev/lvdN` (attached this boot; table unreadable or another
+  source = logged, not detached). Nothing mounted there: the record may predate a reboot (its unit now another
+  image's or the system's), so it is dropped without a detach. Before each detach (SMP
+  `detach_target_is_released_or_reused`): `/dev/lvdN`'s identity (st_dev, st_ino, st_rdev, read before the
+  unmount) must be unchanged and no mount in the table may use it; else it is no longer ours and is not
+  detached (no node at release = logged, not detached). A failed detach (or an unreadable table) is kept in
+  memory and retried at the start of every `release_unused`, 30 tries at most (then logged: attached until
+  reboot); a payload restart forgets it.
+  Busy = logged with what holds it (SMP `sm_mount_diag`: every mount made from the mount point or under it,
+  e.g. `/system_ex/app/<TID>` stacks or an inner image; none = an open file), retried next pass. So a moved image's cache sees its old folder gone and relinks (`Fresh::Moved`),
   and an image that loses its title to a later source is released.
 - Eject: the image mounts whose image is on the drive are released (`release_tree`) before the IPMI eject.
 - `/app0` of an image game is read-only (writes fail with EROFS), as in SMP's default `read_only`.
@@ -94,20 +117,21 @@ only into a cache's `fakelib/`, never into `/data/krakenmount/ampr/`.
 - Hide, `games/uninstall` and `/api/delete` go by `Source::origin` (the image file, not its mount folder):
   `exclude` gets the image path; Delete releases its mounts (`release_tree`, busy = 500, the file stays),
   then deletes the file.
-- ponytail: no MD backend, no per-image sector override, no PFS GDDR5 metadata-cache ioctl (SMP's
-  `nested_pfs_index_cache`, off by default there too), one game per `.ffpfsc`, a unit whose detach failed is
-  not retried once its mount is gone, and an image replaced in place while mounted keeps serving
+- ponytail: no MD backend, no `image_sector` autotune (SMP writes one after a refused cluster check), no PFS GDDR5 metadata-cache ioctl (SMP's
+  `nested_pfs_index_cache`, off by default there too), one game per `.ffpfsc`, an image refused by the cluster
+  check waits out the 10 minutes after an `image_sector` change (unless the file changes), and an image replaced in place while mounted keeps serving
   the old file until it is released (unplug, move, or a payload restart after a reboot).
 
 ## Paths
 | Path | What |
 |---|---|
-| `/data/krakenmount/config.toml` | settings (created with defaults on first start) |
+| `/data/krakenmount/config.toml` | settings (created with defaults on first start; read every scan pass, a failed read keeps the last settings) |
 | `/data/krakenmount/caches/<TID>/` | per-game cache |
 | `/data/krakenmount/ampr.bundled` | `<version> <len> <crc32>` of the `libSceAmpr.sprx` we last wrote, bundled or downloaded (v0.4.0 builds wrote `<len> <crc32>`: ours, version unknown; outside `ampr/`, whose files all go into fakelib) |
 | `/data/krakenmount/ampr/` | ampr-emu-ng files (`libSceAmpr.sprx`, ...), copied on top of every game's `fakelib/` in its cache (folder: `inject_ampr`; installed: `ampr_installed`, per title `Settings::ng_installed`) (chmod 0777 at start; a `libkernel.sprx` there is never copied and logs a warning) |
 | `/data/krakenmount/kraken.log` | log (setting `log`); each line starts with the UTC time and the milliseconds since boot (`2026-11-19 20:51:03Z [10643021] `); starts over past 1 MiB, no kept copy |
 | `/data/krakenmount/kraken-mount.elf` | self copy the tile starts (Dump Forge style, below) |
+| `/data/krakenmount/bundle/` | the pushed ELF's assets, written by stage 2 and read by stage 1 (`main::bundled`): `libSceAmpr.sprx`, `ampr-emu-ng.VERSION`, the 3 dlc_emu files, `dlc_emu.VERSION`, `libScePlayGo.sprx`, `pgo_stub.VERSION`, `icon0.png`; protected in the Files tab like the self copy |
 | `/data/krakenmount/fan_stock` | the console's own fan target (text, one number), read before the first fan write of a run when it is not a value we wrote; 91 when missing |
 | `/data/krakenmount/installing/<TID>` | empty marker of a base install handed to the console installer and not reported done yet (Installed games) |
 
@@ -118,10 +142,10 @@ Default scan roots: SMP `SM_DEFAULT_SCAN_PATHS_INITIALIZER` order, only for driv
 (`/data/homebrew`, `/data/etaHEN/games`, ext `homebrew`/`etaHEN/games`, usb `homebrew`, usb `etaHEN/games`,
 usb roots, ext roots). `scanpath=` lines in config replace them.
 A dir named `backports` in a scan root is never a game.
-Depth (`scan::candidates`, SMP scan_depth=2): a root's entries are scanned, and also the entries of each subfolder that is
-not a game folder, not `backports` (any case: exFAT), not a dot entry and not itself a scan root (one level only, dot
-entries and `backports` skipped). A drive root (`/mnt/<x>`) is never descended: its `homebrew` and `etaHEN/games` are
-roots of their own. Every root's own entries come first, in root order, then all nested ones; a nested source never
+Depth (`scan::candidates`, `scan_depth`, default 2; SMP: 1 = a root's entries, 2 = also each subfolder's): a subfolder is
+read down to `scan_depth` levels unless it is a game folder, `backports` (any case), a dot entry, a scan root, or under
+`/data/krakenmount` or `/mnt/krakenmount` (caches, image mounts). A drive root (`/mnt/<x>`) goes one level less (min 1).
+Every root's own entries come first, in root order, then all nested ones; a nested source never
 beats a title already held (`claim`), so an old copy in a subfolder cannot take over. A path already listed in this
 pass is not listed again.
 Installed games (`installed::list`, once per pass) are claimed before any root entry (rank 0, see Flow): a source
@@ -152,32 +176,37 @@ It is display only: UI, sort order, toasts, logs.
 Eject (`POST /api/eject`): `/mnt/usb0..7` and `/mnt/ext0` are ejectable (`/mnt/ext1` is the M.2 slot,
 SMP `sm_usb_mount_path`). The request goes to the system automounter over IPMI to `SceAutoMounterIpc`
 in `ps5/usb.c` (`km_usb_eject`, a port of SMP `sm_usb.c`), which checks the mount still has the
-source and fsid seen at request time; the payload never unmounts the drive itself.
+source and fsid seen at request time; the payload never unmounts the drive itself. Refused (409)
+while a scan/build or a game runs, a Files job runs, or a running/queued install's source is on the drive;
+while it runs, `install::enqueue` refuses packages from that drive (409, `install::hold_drive`).
 
 ## Settings (`src/config.rs`, file `/data/krakenmount/config.toml`)
 A flat TOML subset: `key = value` with strings, `true`/`false`, integers and arrays of strings; `#` comments.
 | Key | Default | Meaning |
 |---|---|---|
-| `scanpath` | (defaults above) | array of paths; replaces the default scan roots |
-| `exclude` | [] | array of absolute paths (trailing `/` trimmed, duplicates dropped); a source at an entry or under it (whole path components, `scan::excluded`) is skipped by the scan before duplicate detection, never listed or descended into (an excluded root is not opened): not in games, duplicates, errors or unstable, never built or registered. An excluded title that is still registered stays registered (as SMP removing a manual source). Edited by `/api/v1/manual/{add,remove}` and `/api/v1/games/uninstall` |
+| `scanpath` | (defaults above) | array of paths; replaces the default scan roots. A root on a USB or extended slot with no drive in it is skipped by the scan (`storage::root_present`) |
+| `exclude` | [] | array of absolute paths (trailing `/` trimmed, duplicates dropped); a source at an entry or under it (whole path components, `scan::excluded`) is skipped by the scan before duplicate detection, never listed or descended into (an excluded root is not opened) unless an `include` entry lies under it (see `include`): not in games, duplicates, errors or unstable, never built or registered. An excluded title that is still registered stays registered (as SMP removing a manual source). Edited by `/api/v1/manual/{add,remove}` and `/api/v1/games/uninstall` |
+| `include` | [] | array of absolute paths, same format as `exclude`; takes a path back from an `exclude` entry above it: the most specific entry of the two lists covering a path decides (most path components), `exclude` on a tie (so Hide of an included path still hides it). An entry not under any `exclude` entry changes nothing |
 | `inject_ampr` | true | copy `/data/krakenmount/ampr/*` on top of a folder game's fakelib; pkg games always get it (pkg mode exists only in ampr-emu-ng) (a change only refreshes `fakelib/`) |
 | `ampr_installed` | false | installed games run through ampr-emu-ng (per title: `Settings::ng_installed`, the title's `ampr_installed_on`/`ampr_installed_off` entry, else this). An internal debug FPKG install (`/user/app/<TID>/app.pkg` whose first 8 bytes read as a debug header, `installed::debug_of`; a pass that cannot read them keeps the kind of the cache's stamp, so one bad read never flips the title and rebuilds it; `install::enqueue` refuses its `app.pkg` (409, already installed)) is then a pkg source (`scan::installed_pkg`, see Installed games): ng's pkg mode from its `app.pkg`, our cache mounted at `/system_ex/app/<TID>`, the console's registration kept; a switch rebuilds its cache (stamp `kind` changes). A retail or extended-storage install stays native and gets `/data/krakenmount/ampr/*` on top of its fakelib; off: none copied and the system's `libSceAmpr.sprx` runs: the backport's is dropped from the cache `fakelib/` (ampr state `"drop"`, SMP removes it from an installed PPR package's backport fakelib), and the install's own copy in `/app0` is hidden at launch by an NSFS redirect (see Launch). `inject_ampr` stays folder-only, a Kraken-mounted pkg always gets ng (a change only refreshes `fakelib/`). An internal debug FPKG install whose `app.pkg` carries its own ampr emulator (`libSceAmpr.sprx`, any case, in its `fakelib/` or `fakelib2/`: `cache::pkg_own_ampr`, memoized by size and mtime in `scan::own_ampr`; an unreadable one keeps the cache stamp's kind, as `debug_of`) is a pkg source whatever this says: on the console's AMPR it hangs the console (The Quarry, even with every fakelib file redirected to the system's) |
 | `ampr_installed_on`, `ampr_installed_off` | [] | arrays of title ids that override `ampr_installed` for one installed game (on wins when listed in both). Per game from `POST /api/ng/<TID>`: the global value clears the title's entry |
 | `install_delete_source` | false | delete the source `.pkg` once the console reports its install done (the checks of `/api/delete`'s source delete: inside a scan root, no symlink, a `.pkg`); the Install screen's checkbox and a Settings switch |
 | `add_emulators` | true | add the bundled DLC (dlc_emu) and PlayGo (pgo_stub) emulators to a game's fakelib when it needs them and ships none (a change only refreshes `fakelib/`) |
 | `playgo_off` | [] | array of title ids (`playgo_off = ["PPSA01556"]`) that get no bundled PlayGo stub: pgo_stub is neither added nor upgraded, a `libScePlayGo.sprx` the game or backport ships stays as shipped; the dlc_emu set is unaffected. Per game from the UI (`POST /api/playgo/<TID>`); a change only refreshes `fakelib/` |
-| `overlay_off` | [] | array of title ids whose cache gets an empty `fakelib/`, so launch mounts no overlay: not the game's or backport's fakelib, not ampr-emu-ng, not the emulators; like any empty `fakelib/`, the launch watcher then mounts nothing in its sandbox (no `/data`, USB or writable `/app0` either): the title runs as registered; an installed title's backport redirects into `/app0` still apply (see Launch). Folder and installed games only: a Kraken-mounted pkg needs ampr-emu-ng's pkg mode, so the web refuses it for a pkg (409) and a pkg source of a listed title keeps its fakelib. Set only by launchers (`/api/v1/games/fakelib`, e.g. Playden for its titles): the game sheet has no switch; a change only refreshes `fakelib/` |
+| `overlay_off` | [] | array of title ids whose cache gets an empty `fakelib/`, so launch mounts no overlay: not the game's or backport's fakelib, not ampr-emu-ng, not the emulators; like any empty `fakelib/`, the launch watcher then mounts nothing in its sandbox but the read-only fonts (no `/data`, USB or writable `/app0`): the title runs as registered; an installed title's backport redirects into `/app0` still apply (see Launch). Folder and installed games only: a Kraken-mounted pkg needs ampr-emu-ng's pkg mode, so the web refuses it for a pkg (409) and a pkg source of a listed title keeps its fakelib. Set only by launchers (`/api/v1/games/fakelib`, e.g. Playden for its titles): the game sheet has no switch; a change only refreshes `fakelib/` |
 | `ampr_off` | [] | array of title ids of plain folder games that get no ampr-emu-ng even with `inject_ampr` (a game that dies right after the ampr-emu-ng notice); unlike `overlay_off`, the game's own `fakelib/` and the emulators stay. zstd and LZ4 folders (their packs need ampr-emu-ng) and pkg games always get it, listed or not (`Settings::ng_folder`). Per game from the game sheet's ampr-emu-ng switch (`POST /api/ng/<TID>`); a change only refreshes `fakelib/` |
 | `ampr_auto_update` | true | once per start, download a newer ampr-emu-ng release from GitHub (a hand-placed `libSceAmpr.sprx` is kept) |
 | `backports` | true | apply `<scan root>/backports/<TID>*` |
 | `scan_interval_seconds` | 10 | scan loop period (1..3600) |
 | `stability_wait_seconds` | 10 | skip a source changed less than this many seconds ago (still being copied) (0..3600, 0 = off) |
+| `scan_depth` | 2 | folder levels the scan looks into below each scan root (1..5, SMP `scan_depth`: 1 = the root's entries, 2 = also those of its subfolders); a drive root (`/mnt/usbN`, `/mnt/extN`) goes one level less, so the default reads nothing below a drive root; a change rescans |
 | `low_space_gb` | 20 | warn when `/data` free space is below this |
 | `auto_remove_missing` | true | remove a title from the home screen when its source stays missing for `auto_remove_delay_seconds` (the cache stays; see Flow) |
 | `auto_remove_delay_seconds` | 300 | how long a source must stay missing before `auto_remove_missing` removes its title (1..86400) |
 | `notify` | true | system toasts |
 | `log` | true | write `/data/krakenmount/kraken.log` (stdout always gets the lines) |
 | `debug` | false | klog capture to `/data/krakenmount/klog.txt` and the `/file/data/...` route |
+| `web_ui` | "all" | who reaches the web UI on port 8097: `all` (every host), `loopback` (127.0.0.1 only: the console's browser and the tile). Read at start; see Web API |
 | `ui_theme` | "dark" | web UI theme: `dark` or `light` |
 | `ui_scheme` | "abyss" | web UI color scheme: `abyss`, `ember`, `moss`, `cobalt`, `dusk`, `rose`, `sand`, `volt` or `mono` (the last six ported from ps5-dump-forge); Settings shows each as a dot of its accent |
 | `ui_sidebar_collapsed` | false | the web UI sidebar shows icons only |
@@ -190,6 +219,7 @@ A flat TOML subset: `key = value` with strings, `true`/`false`, integers and arr
 | `fan_restore_stop` | true | write the stock value back when Kraken Mount stops (`/api/quit`) |
 | `fan_per_game` | false | use `fan_games` |
 | `fan_games` | [] | `"PPSA01325=75"`: title id `=` target (as `fan_target`); bad items logged, skipped; a later item for a title replaces the earlier |
+| `image_sector` | [] | SMP's per-image LVD sector override: `"Game.exfat:4096"`, image file name (no `/`, any case) `:` a power of two 512..1048576 (last `:` splits); bad items logged, skipped; a later item for a name replaces the earlier. Read at the image's next mount (see Images); no UI |
 
 Invalid values are logged and replaced by the default; a string item of an array (`scanpath`, `exclude`, `playgo_off`, `overlay_off`) that is not
 a valid value is logged and skipped, the other items stay (an array that does not parse, such as one with a number in it,
@@ -311,6 +341,11 @@ until the manifest changes). Toasts follow the console language, not `ui_lang`.
   LZ4 mode when it cannot open the .pkg); folder = the game folder recursively (dirs +0555, files
   +0444). chmod failures (exFAT USB, read-only) are counted: one log line per title with the title
   id, modes fixed, failures and the first failed path and error (none when nothing changed).
+- Module name case (`repair_module_case`, SMP `repair_module_case_for_source`; once per run per folder, from
+  `cache::check` before the build): in a folder game (not an image) and a backport on a writable UFS/BFS under `/data`
+  or `/mnt/ext0|1`, a `*.prx`/`*.sprx` whose name differs only in case from its built name (`module_name`) is hard
+  linked to that name (lowercase extension), then unlinked; never over another file. A module modified in the last
+  60 s (mtime) defers the folder to the next pass. Each rename or failure is logged with the title id.
 - Purge (settings): delete caches of titles not in the library (`register::unmount_title` first;
   a dir whose unmount fails is skipped and logged), empty and rebuild the rest. An installed title (`installed::copy_in`
   finds a copy, the `.done` kind is `installed`, or its source is under `/user/app`) is never `unmount_title`d: its `/system_ex/app/<TID>` is the
@@ -319,9 +354,9 @@ until the manifest changes). Toasts follow the console language, not `ui_lang`.
 
 ## Flow (`src/main.rs`)
 Start: `umask(0)` first, so every dir/file the payload creates is 0777/0666 (as SMP, which mkdirs
-0777) whatever elfldr passes; then create dirs, load config, take port 8097 (asks an older copy to quit every 250 ms for 5 s; it refuses while its scan pass runs), install the bundled
+0777) whatever elfldr passes; then create dirs, load config, the stage 2 handover (the pushed ELF only: it exits here when it worked, see Self copy below), take port 8097 (asks an older copy to quit every 250 ms for 5 s; it refuses while its scan pass runs), install the bundled
 `libSceAmpr.sprx` when `ampr/libSceAmpr.sprx` is missing or matches `ampr.bundled` (an older bundled
-copy; a file put there by hand is kept; see Auto-update below), ampr chmod, self copy thread, self-update check thread
+copy; a file put there by hand is kept; see Auto-update below), ampr chmod, self-update check thread
 (`update::spawn_check`, see Self-update below), web thread, klog thread when `debug`, then log the kstuff
 KEKCALL_CHECK probe once (`sys::kstuff_probe`, SMP `sm_kstuff_is_loaded`: `kstuff probe: answered` or
 `kstuff probe: no answer (rax=0x.., carry=..)`) and wait (2 s poll, one toast, `waiting` in `/api/state` for
@@ -356,8 +391,10 @@ new folder first (`register::remount`, backport unionfs included, never MNT_FORC
 fresh path. A failed relink or remount falls back to a rebuild.
 Stability (`stability_wait_seconds`, SMP sm_stability.c): a source whose youngest max(mtime, ctime) is
 under the wait is still being copied (a pkg: the file; a folder: the folder, `sce_sys/`,
-`sce_sys/param.json` and `eboot.bin` only) and is skipped this pass (`ScanResult::unstable`, logged once until stable): not gone, so its entry,
-registration and cache stay, and a new one shows up once it is stable. A Purge waits until no
+`sce_sys/param.json` and `eboot.bin` only; also a folder, pkg or image a running Files job writes or removes at, under
+or above it, `files::writing`, even with the wait off) and is skipped this pass (`ScanResult::unstable`, logged once until stable): not gone, so its entry,
+registration and cache stay, and a new one shows up once it is stable. A moved source keeps its old entry
+too: `publish` finds it by path or by the unstable copy's title id (a folder's `param.json`). A Purge waits until no
 source is being copied (purge empties kept caches, and an unstable one would not rebuild that pass). A clock in the future counts as stable.
 An unstable source reserves its title id for duplicate detection (a pkg: the title id of an earlier cache of that path; a
 folder: its `param.json`, else that cache), so a copy in flight that would win keeps the other copy out (an unstable loser reserves nothing).
@@ -365,11 +402,12 @@ An unstable `.pkg` whose memoized class (this run) is a patch or DLC reserves no
 path.
 Auto-remove (`auto_remove_missing`, SMP auto_remove_missing_games): after each full scan pass (timers
 start only after the first one, so a drive mounted late is not missing; not while paused), a built cache
-(`.done`) whose stamp source is gone (ENOENT/ENOTDIR only) starts a timer in memory (a restart starts over).
+(`.done`) whose stamp source is gone (ENOENT/ENOTDIR only) starts a timer in memory (a restart, or a wake from
+rest mode, starts over).
 Excluded, timer reset: a title this scan lists (moved, or still being copied), a running one, one with DLC in
 `/user/addcont/<TID>` (a stat error there protects too). Missing for `auto_remove_delay_seconds`: unregister
 as `/api/delete` (each title rechecks that no game runs; unmount without force, a busy mount retried next pass;
-uninstall, then `register::forget` so a returning source registers in full: `is_registered` reads app.db as bytes); the cache stays for a
+uninstall, then `register::forget` so a returning source registers in full: with the staged files gone `is_registered` is false, even in its byte-search fallback); the cache stays for a
 return; a failed uninstall is logged once and not retried until the source returns or a restart.
 A title with an installed copy (`/user/app/<TID>/app.pkg` or `/mnt/ext{0,1}/user/app/<TID>`; a stat error other than
 ENOENT/ENOTDIR counts as one), a stamp source under `/user/app` (a console install run through ng), or no staged `/user/app/<TID>/sce_sys/param.json` is never removed (`register::is_ours`,
@@ -404,14 +442,15 @@ rescan/rebuild/purge requests stay queued and run after the game exits (2 s poll
 A running homebrew (`scan::homebrew`: a valid title id not `CUSA*`/`PPSA*`, as SMP 1.7beta6) does not pause the loop
 (`State::game_running` = `running` minus homebrew; `State::paused` stays any session): a launcher like Playden gets its
 new games on the home screen while it runs. Its own title is skipped by `process` (no check, build, register or
-remount; a forced rebuild waits), purge waits for `paused` (it would empty the mounted cache), and everything else
+remount; a forced rebuild waits), purge waits for `paused` (it would empty the mounted cache) and asks it again, with `shutdown::stopping`, before each
+cache (a purge cut short keeps its request and finishes in a later pass), and everything else
 gated on `paused` (self-update, `/api/quit`, the install queue, web delete/hide/uninstall/eject, `/api/state` `paused`)
 still waits. ponytail: the UI banner says paused while such a pass runs.
 Toasts: `sceNotificationSend` system toast (dump-forge/SMP JSON, icon `/user/data/krakenmount/notify-icon.png`),
 the old `sceKernelSendNotificationRequest` only as fallback. Toast texts (`src/i18n.rs`) follow the console language
-(`sceSystemServiceParamGetInt` lang, read per toast; dump-forge's 11: en ru zh de es fr ja pt it ko ar), English when it
+(`sceSystemServiceParamGetInt` lang, read per toast; SMP's 31 console languages in 27 texts: en ru zh zh-Hant de es fr ja pt it ko ar nl fi sv da no pl tr cs hu el ro th vi id uk; en-GB/es-419/fr-CA/pt-PT use en/es/fr/pt), English when it
 cannot be read; "Kraken Mount", title names and paths stay as they are. A failed game is retried
-only when its inputs change (`inputs_key`: stamp, input mtimes, its `playgo_off` and `overlay_off` membership, its `ng_installed`) or a rebuild is forced. Duplicate title ids
+when its inputs change (`inputs_key`: stamp, input mtimes, its `playgo_off`, `overlay_off` and `ampr_off` membership, its `ng_installed`), after `RETRY_FAILED` (10 min, so a busy app.db or a USB hiccup heals; inside it the same inputs are skipped) or when a rebuild is forced. A failure while `shutdown::stopping()` (Stop, rest mode) leaves no failed entry, and a moved game's relink refused then is not rebuilt: the pass after wake retries. The failed toast (and a batch's `<n> games failed`) comes only on the first failure of an inputs_key (or of a forced rebuild); a timer retry failing again only logs. A title that left the library loses its failed entry. Duplicate title ids
 (`scan::rank`, lower wins): installed 0, FPKG 1, zstd folder 2, LZ4 folder 3, plain folder 4; a source wins only
 with a lower rank than the holder and when not nested; equal rank: the first scan root. Installed games claim first
 and the installing title is reserved (see Drives and scan roots); the others show `duplicate`.
@@ -438,7 +477,9 @@ install of it gets its stack checked again. Nothing is uninstalled: the home-scr
 build, after the scan): toast once per run and a UI banner.
 
 ## Register (`src/register.rs`)
-SMP port: copy `sce_sys` to `/user/app/<TID>/sce_sys` + `icon0.png`, appmeta, trophy data,
+SMP port: copy `sce_sys` to `/user/app/<TID>/sce_sys` + `icon0.png`, appmeta, trophy data
+(the `sce_sys` and appmeta copies get lowercase names, SMP `lowercase_sce_sys_name`; `icon0.png` is copied from
+the staged `sce_sys`; trophy files are found in any case),
 nullfs `app0 -> /system_ex/app/<TID>` (app0 = cache dir for FPKG, game folder for Folder),
 for a Folder with a backport a unionfs of the backport dir on top (SMP
 `mount_backport_overlay`), then `sceAppInstUtilAppInstallTitleDir`. Where it does not resolve
@@ -457,7 +498,7 @@ for it even with no game staged (not while a game runs), and `tile.ok` gets its 
 (a failed call leaves it `pending`, retried at the next start). The tile registers again whenever
 `tile.ok` lacks its param.json hash, a tile file changed, or app.db's `tbl_contentinfo` has no `KRKN00001`
 row (`SELECT COUNT(*)`; an unreadable app.db trusts `tile.ok`).
-Every staged copy (sce_sys, `icon0.png`, appmeta, trophy files) is set to 0666 after writing: a
+Every staged copy is written to `<name>.krkn-tmp` beside its target and renamed over it (the temp is removed on error), so a cut-off copy never counts as staged. Every staged copy (sce_sys, `icon0.png`, appmeta, trophy files) is set to 0666 after writing: a
 copy keeps the source's mode, and a 0600 file from a game folder would stay unreadable for the
 trophy and save services. A copied file named `param.json` gets SMP `copy_param_json_rewrite`: the
 first `upgradable` becomes `standard` (`applicationDrmType`), logged `<TID>: param.json patched:
@@ -467,6 +508,31 @@ overwritten (SMP), but get +0444 when a read bit is missing.
 `/system_ex` is read-only unless etaHEN, SMP or kstuff-lite remounted it (elfldr does not): when
 `mkdir -p /system_ex/app/<TID>` fails with EROFS, register remounts it once like SMP `remount_system_ex`
 (`nmount` MNT_UPDATE of `/dev/ssd0.system_ex`) and retries. An existing title dir (EEXIST) needs no remount.
+Title stacks at `/system_ex/app/<TID>` (SMP `inspect_title_stack`, `unmount_controlled_mount_stack`):
+- Only a `nullfs` or `unionfs` top whose source is not under `.../user/app/` is ever unmounted (`unmount_title`,
+  the reset in `mount_title_nullfs`); any other top is left with the whole stack, logged `<TID>: <dst> top is a
+  <fstype> of <from>, not Kraken Mount's; stack left alone`, and the call fails. A top statfs cannot read (dead
+  USB source) is looked up in the mount table (getfsstat, mount order). Never MNT_FORCE; EBUSY = a running game.
+- A live backport unionfs is kept on a repair pass only when the layer under it is a nullfs of the game folder,
+  the folder has its eboot, and the folder's filesystem was mounted before that nullfs (a replugged USB drive is
+  newer in the table); else the stack is redone (logged).
+- After `nmount` of the nullfs (and the backport unionfs; also `mount_over_install`'s own nullfs), `eboot.bin` or
+  `eboot2.bin` must be a file through `/system_ex/app/<TID>`; else the layers this call mounted come off again
+  (top first, unforced) and it fails.
+- At start-up, before the watcher and the first pass (`reset_duplicate_layers`): every `/system_ex/app/<TID>` in
+  the mount table holding the same layer of ours (main's `ours` rules: cache dir, scan roots, backports; fstype +
+  source) twice gets its top layers unmounted
+  until none is doubled; the pass mounts what is missing again. A foreign top or EBUSY leaves the stack.
+- One lock (`lock_stacks`) is held across every unmount + mount of a stack (register, mount, remount,
+  `mount_over_install`, `drop_cache_layer`, `unmount_title`, the start-up reset, main's `drop_old_mount`) and by
+  the launch watcher around its writable-`/app0` nullfs of `/system_ex/app/<TID>`, so that mount never lands in
+  the gap. Order: after the scan's `work` lock; nothing else is taken under it (not `APP_DB_LOCK`, not
+  AppInstUtil: `register` releases it before the install call). Never held across a sleep or a pass.
+  The source checks and the mkdir (`prepare_nullfs`: is_dir, eboot, same inode) and the backport-active check
+  run before it, so slow USB I/O is not done under it. Under it, after `shutdown::stopping()`, nothing is
+  mounted (Err `<TID>: Kraken Mount is stopping; not mounted`).
+- `unmount_title` is Ok once the top left is the system's layer (source under `.../user/app/`, an installed title
+  run through ng with our cache nullfs taken off it) or nothing; Err only at a foreign non-system top.
 Title sound (`set_snd0info`, `sync_snd0info_if_changed`, SMP `update_snd0info`): for the titles with a
 `/user/appmeta/<TID>/snd0.at9`, one `UPDATE tbl_contentinfo SET snd0info = '/user/appmeta/' || titleId || '/snd0.at9'`
 whose `?1` is the comma-joined title ids (`instr` match, rows already pointing there are skipped), so any number of
@@ -478,33 +544,79 @@ mtime/size changed since the last good sync (the registered titles minus games i
 is the system's; a failed sync keeps the old stamp, so the next pass retries it); each runs on its own thread
 (`spawn_snd0info`, the post-install one after the 200 ms), so a busy app.db holds neither the scan nor the watcher. Logged
 `<TIDs>: snd0info set (<n> row(s))` only when a row changed; a failure is logged with the title ids, never fatal.
+Registered check (`is_registered`, `registered`): both staged param.json files, then the title id in
+`SELECT DISTINCT titleId FROM tbl_contentinfo WHERE titleId != ''` (`ps5/appdb.c` `km_sqlite_title_ids`: read-only, one
+try with SMP's 250 ms busy timeout). The id set is cached while app.db and app.db-wal keep their (mtime, len), at most 60 s (a failed query 2 s), and
+run outside the cache lock; our install/uninstall calls drop it (a query that started before the drop is not stored). When the query fails (logged once until it works
+again), a byte search of app.db is the fallback (ponytail: a deleted row in a free page still counts there).
 
 ## Launch (`src/launch.rs`, `src/launch/nsfs.rs`)
 As before (SMP sm_fakelib port): unionfs of `caches/<TID>/fakelib` (when non-empty) over the sandbox's
 `<x>/common/lib` (the game's libs with ampr already copied on top, see Cache); one layer, no
 mount of the ampr dir. Also nullfs of `/data` at `<sandbox>/data`, plus a nullfs of every mounted
-`/mnt/usbN` / `/mnt/extN` at `<sandbox>/mnt/usbN` (pkg and packs on USB). A homebrew (`scan::homebrew`: not CUSA or PPSA)
+`/mnt/usbN` / `/mnt/extN` at `<sandbox>/mnt/usbN` (pkg and packs on USB), `MNT_RDONLY` for a game (CUSA/PPSA, also a
+PPSA-id homebrew; ng reads nothing there) and read-write for homebrew (`scan::homebrew`; `launch::drive_flags`, also
+for a drive plugged during the game); `/data` stays read-write. Every title
 gets a read-only nullfs of `/preinst/common/font` at `<sandbox>/preinst/common/font` when it exists (the console's fonts
-for homebrew text, SMP `mount_sandbox_fonts`; `Session::mount_fonts`), with or without an overlay: with an empty
-`fakelib/` the watcher still waits for `<x>/common/lib` and mounts only the fonts. Games get no font mount. Then, once the system's
+for homebrew text, also a PPSA-id homebrew such as PPSA99008; SMP `mount_sandbox_fonts`; `Session::mount_fonts`), with or without an overlay: with an empty
+`fakelib/` the watcher still waits for `<x>/common/lib` and mounts only the fonts. No setting. Then, once the system's
 `<sandbox>/app0` is mounted: when it is read-only, a read-write nullfs of `/system_ex/app/<TID>` (the
 registered stack, backport unionfs included) over it; for a pkg game, a nullfs of the pkg's folder
 (from the `.done` stamp's "source") at `<sandbox>/app0/kraken`; ng opens the .pkg named in `/app0/kraken.image`.
 A single-file nullfs of the .pkg is refused by the kernel (ENOTDIR), hence the folder mount.
-All removed on exit, newest first: the nullfs mounts at once (left in the sandbox they hang ShellCore's
-teardown and the console powers off), the overlay once ShellCore takes it down with common/lib (checked
-every 250 ms), at most 3 s later (`EXIT_GRACE_MS`), or when the sandbox dir goes. An exec of the same title
-in the same sandbox meanwhile (an exit-spawned ELF; a new overlay would fail with EBUSY)
-cancels that and mounts the nullfs mounts again (~10 ms after the exec: the forked child gets its title id
-only at the exec, so they cannot go back earlier). When the exec fallback cannot mount the overlay, they are
+A sandbox path that already holds a mount that is not ours (not a nullfs of the same source; ShellCore's
+`/user/data` nullfs at `/data` is kept as before) is left alone: no nullfs on top of it, logged with the title id,
+path and the foreign fstype and source (SMP `track_sandbox_layer` "occupied").
+The fast path (sandbox dir seen -> wait for ShellCore's `<x>/common/lib` mount, up to 3 s) never blocks the
+watcher's loop: the session is created at once and its check (`Session::ready_step`) runs right away, then every
+1 ms from the loop's timer (`READY_POLL_MS`), so other titles' events are handled meanwhile. An exec of the title
+takes it over once common/lib is found.
+Drives plugged or unplugged during a game: every 2 s (`DRIVE_SYNC_MS`, the loop's timer, no thread), a session whose
+mounts are up (fast path done, no exit grace or cleanup) compares the mounted `/mnt/usbN` / `/mnt/extN` (and each
+volume's fsid) with the ones it saw (a failed mount-table read skips the tick): a new drive gets its sandbox alias (a failed mount is tried again at the next
+syncs, 5 times at most: `DRIVE_MOUNT_TRIES`), the alias of a gone or replaced volume is
+unmounted (never forced; busy: logged once, tried again every 2 s, and no new alias goes over it). Adopted sessions
+are not synced. The drives are read once per tick (one getfsstat, `register::statfs_table`) for all sessions. The same tick drops a tracked
+pid that is gone without its NOTE_EXIT (its watch failed) and runs the exit handling as for NOTE_EXIT.
+Rest mode (SMP `sm_game_lifecycle.c` sleep cleanup + `sm_fakelib_game_set_usb_suspended`; called by the rest-mode
+poller): while `shutdown::sleeping()`, no sandbox USB/ext alias is mounted (launch, exec, hot plug); the rest,
+exit unmounts included, runs as usual, and once off the next drive sync mounts the aliases back.
+`launch::prepare_sleep(timeout) -> Vec<String>`, from another thread: wakes the watcher (`EVFILT_USER` on its kqueue;
+without it the loop polls every 250 ms), which SIGKILLs once the game of every session whose title is USB-backed
+(`storage::usb_backed(tid, web::mount_table, image::mounts)`: a `/system_ex/app/<TID>` layer source under an ejectable
+drive (`/mnt/usbN`, `/mnt/ext0`; `/mnt/ext1` is the M.2 slot and stays powered), or under an image mount whose image
+file is, an inner image followed up, or a pkg game whose `.pkg` (`cache::pkg_source`) is so; SMP `terminate_game_for_sleep`)
+and, every 250 ms, unmounts every session's sandbox aliases of ejectable drives (also of a game left running; never forced, busy
+logged once). Blocks until done or `timeout`; returns the title ids still holding a USB layer: a killed title until its
+session ends (exit cleanup, ShellCore's teardown), a session with a busy alias. No watcher answer in time: the titles
+with a running pid whose stack is USB-backed.
+A session tracks every live pid of its title in the sandbox (each exec adds one with a NOTE_EXIT watch: a game
+plus an exit-spawned helper ELF); an exit only removes its pid (and any tracked pid no longer alive), and the
+exit cleanup starts when the last one is gone. All removed then, newest first: the nullfs mounts at once (left
+in the sandbox they hang ShellCore's teardown and the console powers off), the overlay once ShellCore takes it
+down with common/lib (checked every 250 ms), at most 3 s later (`EXIT_GRACE_MS`), or when the sandbox dir goes.
+An exec of the same title in the same sandbox meanwhile (an exit-spawned ELF; a new overlay would fail with
+EBUSY) cancels that and mounts the nullfs mounts again (~10 ms after the exec: the forked child gets its title
+id only at the exec, so they cannot go back earlier). When the exec fallback cannot mount the overlay, they are
 still mounted. When the NOTE_EXIT watch cannot be added at the exec (or for a pid found in the adopted grace) and
-the pid is already gone, the session's cleanup is scheduled at once (no NOTE_EXIT will come). A later copy of the payload (or a restarted watcher) adopts the overlay, `/data`, USB, font, writable `/app0`
+the pid is already gone, it is not tracked, and with no other pid the session's cleanup is scheduled at once (no NOTE_EXIT will come);
+a live pid without a watch is tracked and found dead by the 2 s tick.
+Busy unmounts are retried every 250 ms for 10 s (SMP's timeout), never with `MNT_FORCE` (SMP neither: it retains its
+layers). Then what holds each busy mount is logged (a mount on or under it, else an open file) with the title's pid,
+and the session is kept (the title stays in `running`,
+so the scan stays paused while layers are mounted) and retried unforced every 5 s
+(`KEPT_RETRY_MS`): gone layers answer ENOENT/EINVAL, so it ends once they are gone. An exec of the title
+in that sandbox takes the kept session over. A later copy of the payload (or a restarted watcher) adopts the overlay, `/data`, USB, font, writable `/app0`
 and `/app0/kraken` mounts; the writable `/app0` (rw nullfs of `/system_ex/app/<TID>`) only for a title of ours
 whose `.done` kind is not `installed`.
 An adopted sandbox with no game process but with our `/data`, USB, font or `/app0` nullfs mounts (a game that exited
 while the watcher was down) gets the exit cleanup after the exit grace (3 s; a game still starting that shows its title
 id in that time is attached instead): those mounts hang the teardown, so the dir would never go. A sandbox with only
 our overlay and no pid still waits for its dir to go.
+The sandbox dirs a nullfs mount needed and Kraken Mount created (`<sandbox>/data`, `mnt`, `mnt/usbN`, `preinst/common/font`
+and its parents, `app0/kraken`) are recorded per session and removed with a plain rmdir (only when empty, deepest first,
+a parent only once none of our mounts is under it) right after their mount is unmounted, or at once when the mount
+fails (SMP `created_mount_path`). A dir that stays is logged and forgotten; an adopted session knows none.
 kstuff check (no mount waits on it or is skipped by it): a launch of a fake-signed title (folder and pkg titles;
 an installed one unless its app.pkg, from the `.done` stamp's "source", has a retail header,
 `installed::retail_of`; ponytail: an ext install without app.pkg counts as fake-signed) is kstuff's proof. Its exec
@@ -516,9 +628,9 @@ the settings file) `Kraken Mount: <TID> did not start: kstuff is not running` (`
 logged when the probe was found wrong earlier in the run. Adopted sessions get no check.
 When a session's cleanup ends, `register::spawn_snd0info(<TID>, 0)` (own thread).
 No overlay when neither layer applies, and with an empty `fakelib/` (an `overlay_off` title) no sandbox mount at all
-but a homebrew's fonts (an installed title still gets its backport redirects).
+but the fonts (an installed title still gets its backport redirects).
 A title whose `.done` kind is `installed` (`cache::stamp_kind`) gets the fakelib overlay, the `/data`, USB and
-(homebrew) font nullfs mounts and the backport redirects below only: no writable `/app0` (there is no `/system_ex/app/<TID>`
+font nullfs mounts and the backport redirects below only: no writable `/app0` (there is no `/system_ex/app/<TID>`
 of ours), no `/app0/kraken`; `/app0` stays the system's mount, with the backport's loose files redirected into it.
 
 Installed title with a backport (the `.done` stamp's `kind` is `installed` and it has a `backport`,
@@ -590,7 +702,7 @@ Installed titles are never deleted, hidden or uninstalled by Kraken Mount (the c
 ## Install (`src/install.rs`, `ps5/installer.c`)
 What: a library FPKG game (`game`; `update` when the title is already installed: the `.pkg` duplicate of an
 installed title), or a patch/DLC package of `ScanResult.packages`. A patch needs its game installed; a DLC installs
-regardless. One job thread, started at the first `enqueue`, lives for the run; the queue is in memory (a restart
+regardless. One job thread, started by `enqueue` when none runs, exits once the queue is empty (both decided under the queue lock); the queue is in memory (a restart
 forgets it; an update, patch or DLC Sony already accepted continues and shows as installed once Sony finishes; a
 fresh base game keeps its marker, so it shows "Install failed" until Reinstall clears it, see the marker ponytail below).
 Per job: wait while a game runs (phase `wait`); free space `statfs("/user")` available >= size + 10%, else
@@ -656,19 +768,97 @@ crash dump: <folder path>` and is kept as the title's last crash in `/data/krake
 (`{"<TID>": {at, process, folder, status}}`, temp file + rename), so it survives a payload restart or a
 reboot. Not in the game's cache: for a pkg the cache is /app0, so the game would see the file.
 
+## Files (`src/files.rs`, the Files tab; port of ps5-dump-forge's file manager)
+
+Browse, make a folder, and copy / move / unpack / delete as one job at a time (`JOB`; a second start is 409, as is a
+start in rest mode; mkdir and rename stay out of the running job's paths).
+Changes only on `/data`, `/mnt/usbN` and `/mnt/extN` (listing too), and only while a drive is mounted there (an
+unplugged `/mnt/usbN` is a folder on the system disk); one entry at a time, no include/exclude here.
+A target that exists is refused (`already exists; nothing is replaced`) unless the job asks `replace`.
+
+- Refused for every change (`rule`, `check`, `target`): a path that is not plain absolute (`..`), outside those
+  drives, a drive root, a link, a file that is neither file nor folder, `/mnt/extN/user` (installed games),
+  the root of a volume (its device differs from
+  its parent's), a folder with another volume mounted inside (`mount_inside`, as `remove_dir_all` would empty
+  it), an image or folder holding an image ShadowMount+ has mounted (`/mnt/shadowmnt`, fails closed).
+- Delete and move also refuse what Kraken Mount holds (`web::files_guard`, at, inside or above): every library
+  game's source and mounted folder (the game sheet's Delete does the unregister), image mounts and their image
+  files, a queued or running install's `.pkg`, the caches (`/data/krakenmount/caches`), the `installing` markers and
+  the saved copy `kraken-mount.elf` and its `bundle/` dir; each also as resolved (links above it). Writing (copy, unpack, mkdir, move target)
+  is refused at or inside them.
+- Move is `rename` on one device (the device is compared again right before each rename: a cross-device rename can
+  panic the PS5 kernel). To another device it is a copy, then a delete of the original only once the copy is whole
+  (`Way::Copy`; a source holding a link or special file, which a copy skips, is refused first; a failed or stopped
+  copy keeps the original). Renames never replace (`rename_new`; FreeBSD has no no-replace rename): a file goes by
+  link(2) + unlink (EEXIST), a folder onto an empty folder made first; a link or a drive without link(2) (exFAT)
+  looks, then renames (ponytail: an entry made in between is replaced). A target inside the source is refused. Rename (`rename`, synchronous) is a move to a plain name
+  (no `/`, not `.`/`..`) in the same folder with the same refusals, never a replace, also refused at, inside or
+  above the running job's paths; a case-only rename (the drive finds the old name at the new, `recased`) goes
+  through a temp name.
+- Replace (`merge_plan`, port of dump-forge delete.rs `move_`/`plan_merge`/`replace_refusal`), copy and move only:
+  a file replaces a file, a folder is merged into a folder (entries moved or copied in, a clashing file replaced,
+  a clashing folder merged recursively); any other clash (a link, a special file, a file vs a folder, the source
+  itself, a folder holding the source) refuses before anything changes. Each replaced file is refused as a delete
+  (`check` with change); each folder merged into must be on the target's drive and pass `rule`. A copy writes a
+  replaced file beside it (`.kraken-copy-<pid>`, removed on failure) and renames it over; a new entry is never put
+  over one that appeared since the plan; a failed merge keeps what it already moved or copied.
+- Listing: `free`/`total` of the folder's drive (statfs); `mounted` per entry: at a `files_guard` path, or a file
+  (not a link) whose ShadowMount+ stem is mounted (every image when its mounts can't be read).
+- Copy: regular files and folders, links and special files skipped; free space checked; files made with O_EXCL and
+  folders with mkdir, so a target that appeared is never written into; a failed or stopped copy removes what it
+  made, never what was there. Unpack: the image (`.exfat`, `.ffpkg`, `.ffpfs`, `.ffpfsc`) is read by the same readers
+  as `image/probe.rs` (no attach, no mount) into a new folder, 4 MiB reads, a path that leaves the folder refused;
+  a failed or stopped unpack removes the folder it made.
+- Delete removes bottom-up without following links or entering another volume (the path itself checked again for
+  a mount at the start); a stop leaves what is left. Errors name the path (log and job).
+- The job: `{id, op, from, to, state: running|done|error|cancelled, done_bytes, total_bytes, done_files,
+  total_files, current, error}`; the last one stays until the next starts. `/api/quit` is 409 while one runs.
+
+## Shutdown (`src/shutdown.rs`, port of SMP `sm_shellcore_flags.c` + the `main.c` teardown)
+- Trigger: a thread started before the scan loop opens the event flag `SceSystemStateMgrInfo`
+  (`sceKernelOpenEventFlag`) and polls it every 100 ms (`sceKernelPollEventFlag`, all bits, OR); state = pattern
+  & 0xFFFF. Entering `SHUTDOWN_ON_GOING` (100) logs the line and runs `release_all` once, then the thread ends.
+  The flag not opening is logged once and the thread ends (no shutdown handling, nothing else changes).
+- Rest mode (SMP `sm_shellcore_flags.c` states, `main.c` `request_runtime_sleep_mode`; no ShellCore patch):
+  entering `SUSPEND_ON_GOING` (300) or `MAIN_ON_STANDBY` (500) while awake, in order: sets the sleeping flag
+  (`shutdown::sleeping()`; `stopping()` is true too, so register and image mounts refuse and the scan loop starts
+  no pass), `launch::log_rest_mode(true)`, `launch::prepare_sleep(5 s)` (SMP `GAME_SLEEP_EXIT_TIMEOUT_US`; titles
+  left are logged), `files::cancel()` and up to 5 s for the job to end, then `release_all`'s work filtered: only the titles `storage::usb_backed`
+  (same `ours`/running filters, `lock_stacks` taken once, never MNT_FORCE) and `image::release_unused` keeping every
+  image mount whose image file is not on an ejectable drive (an inner image followed up to its container). While
+  asleep: a queued install does not start (polled each second), `get_retry` (ng update, self-update check) waits,
+  and the auto-remove timers are cleared each second, so they restart at wake. The return to `WORKING` (1000)
+  while asleep starts a 10 s grace (SMP `RUNTIME_RESUME_GRACE_US`; a new sleep edge in it cancels it); then the
+  flag clears, `launch::log_rest_mode(false)`, the scan loop is woken and its next pass mounts images and stacks
+  back through the normal path. The poll stays every 100 ms (SMP slows to 500 ms asleep).
+- `release_all`: sets `shutdown::STOPPING` (the scan loop starts no pass and stops a running one before its next
+  title; it stays set until restart), waits up to 3 s for `State::work` (logged and done without it otherwise:
+  a build under way can no longer mount: register refuses while stopping; `release_all` takes `lock_stacks` once
+  so a mount in progress finishes first), then `register::unmount_title` for every `/system_ex/app/<TID>` whose
+  top is ours by main's `ours` rules (a nullfs/unionfs of the title's cache dir, a scan root or a backport dir;
+  `register::controlled_titles`; another tool's layers stay), skipping the launch
+  watcher's `running` titles; then `image::release_unused` with an empty keep set and the running list (inner
+  images first; an image with a title layer still on it, or a running title's, stays). Summary line: titles
+  released/left, images released/left.
+- Never touched: a foreign top or a layer under it, `/user/app` sources, a running title; never MNT_FORCE (EBUSY =
+  a running game, left and logged). The process does not exit at shutdown: the launch watcher still unmounts a
+  game's sandbox mounts at its NOTE_EXIT (left there, they hang ShellCore's teardown).
+- The UI's Stop (`/api/quit` body `shutdown`) runs `release_all` before it exits; a newer copy's quit does not
+  (it reuses the mounts).
+
 ## Module interfaces (contract between modules; keep these names)
 ```rust
 // config.rs
 pub const CONFIG_PATH: &str = "/data/krakenmount/config.toml";
 #[derive(Clone, PartialEq, Debug)]
-pub struct Settings { pub scan_paths: Vec<String>, pub exclude: Vec<String>, pub inject_ampr: bool,
+pub struct Settings { pub scan_paths: Vec<String>, pub exclude: Vec<String>, pub include: Vec<String>, pub inject_ampr: bool,
   pub ampr_installed: bool, pub ampr_installed_on: Vec<String>, pub ampr_installed_off: Vec<String>, pub install_delete_source: bool, pub add_emulators: bool,
-  pub playgo_off: Vec<String>, pub overlay_off: Vec<String>, pub ampr_auto_update: bool,
-  pub backports: bool, pub scan_interval_secs: u64, pub stability_wait_secs: u64, pub low_space_gb: u64,
-  pub auto_remove_missing: bool, pub auto_remove_delay_secs: u64, pub notify: bool, pub log: bool, pub debug: bool,
+  pub playgo_off: Vec<String>, pub overlay_off: Vec<String>, pub ampr_off: Vec<String>, pub ampr_auto_update: bool,
+  pub backports: bool, pub scan_interval_secs: u64, pub stability_wait_secs: u64, pub scan_depth: u8, pub low_space_gb: u64,
+  pub auto_remove_missing: bool, pub auto_remove_delay_secs: u64, pub notify: bool, pub log: bool, pub debug: bool, pub web_ui: String,
   pub ui_theme: String, pub ui_scheme: String, pub ui_sidebar_collapsed: bool, pub ui_lang: String,
   pub fan_on: bool, pub fan_target: u8, pub fan_scope: String, pub fan_reapply: bool, pub fan_restore_exit: bool,
-  pub fan_restore_stop: bool, pub fan_per_game: bool, pub fan_games: Vec<String> }
+  pub fan_restore_stop: bool, pub fan_per_game: bool, pub fan_games: Vec<String>, pub image_sector: Vec<String> }
 pub const UI_THEMES: &[&str]; pub const UI_SCHEMES: &[&str]; pub const UI_LANGS: &[&str]; // the ui.html LANGS codes
 pub const FAN_SCOPES: &[&str]; pub const FAN_STOCK: u8; // 91
 impl Settings { pub fn fan_target_for(&self, tid: Option<&str>) -> u8 } // fan_games entry when fan_per_game, else fan_target
@@ -682,10 +872,15 @@ pub fn from_json(v: &serde_json::Value) -> Result<Settings, String>;
 pub struct Drive { pub mount: String, pub label: String, pub kind: &'static str /* internal|usb|ext */,
   pub total: u64, pub free: u64 }
 pub fn drives() -> Vec<Drive>;
-pub fn drive_of(path: &std::path::Path) -> String;          // mount of the drive holding path ("/data", "/mnt/usb0")
-pub fn default_scan_roots() -> Vec<String>;
+pub fn space(path: impl AsRef<Path>) -> Option<(u64, u64)>; // (total, free) of one statfs
+pub fn drive_of(path: &std::path::Path) -> String;          // mount of the drive holding path ("/data", "/mnt/usb0"); one statfs
+pub fn owned_roots(scan_paths: &[String]) -> Vec<String>;  // ownership/delete-safety checks: scan_paths or every default, empty slots kept
+pub fn scan_roots(scan_paths: &[String]) -> Vec<String>;   // the roots the scan walks: scan_paths or the defaults, empty slots left out
+pub fn all_default_roots() -> Vec<String>;                  // the defaults for every USB/extended slot, plugged in or not
+pub fn root_present(root: &str, present: &[String]) -> bool; // false for a root on an empty USB/extended slot
 pub fn mounted_aliases() -> Vec<String>;                    // mounted /mnt/usbN and /mnt/extN
 pub fn ejectable(mount: &str) -> bool;                      // /mnt/usb0..7, /mnt/ext0
+pub fn usb_backed(tid: &str, table: &[(String, String, u64)], images: &[(PathBuf, PathBuf)]) -> bool; // stack reads from an ejectable drive
 
 // scan.rs
 #[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum Packing { Plain, Zstd, Lz4 }
@@ -701,15 +896,17 @@ pub struct Package { pub path: std::path::PathBuf, pub kind: PkgKind, pub conten
 pub struct ScanResult { pub games: Vec<Source>, pub duplicates: Vec<Source>, pub errors: Vec<(std::path::PathBuf, String)>,
   pub unstable: Vec<(std::path::PathBuf, Option<String> /* title id when known */)>, // still being copied: skipped, not gone
   pub packages: Vec<Package> }
-pub fn scan(roots: &[String], exclude: &[String], backports: bool, stability_wait: u64,
+pub fn scan(roots: &[String], exclude: &[String], include: &[String], backports: bool, stability_wait: u64, depth: u8,
   installing: Option<&str> /* install::busy_tid: reserved at rank 0 */,
   ng_installed: &dyn Fn(&str) -> bool /* Settings::ng_installed: a debug FPKG install becomes a pkg source */) -> ScanResult;
 pub fn installed_pkg(src: &Source) -> bool;                 // Kind::Pkg at /user/app/<TID>/app.pkg (an install run through ng)  // memoizes pkg param reads by (path, size, mtime)
 pub fn own_ampr(pkg: &std::path::Path) -> Option<bool>;     // cache::pkg_own_ampr memoized by (path, size, mtime): such an install always runs through ng; None on an I/O error
 pub fn own_ampr_known(pkg: &std::path::Path) -> bool;       // the memo only (web: ng_forced, the /api/ng refusal), never a read
+pub fn ci_path(dir: &std::path::Path, rel: &str) -> std::path::PathBuf; // dir/rel, exact first, else each part in any case; the exact path when none matches
+pub fn is_game_dir(dir: &std::path::Path) -> bool;          // exact eboot.bin + sce_sys/param.json in any case
 pub fn cnt_offset(outer: &[u8]) -> Option<(u64, bool /* delta (LIH) */)>; // CNT header offset from the outer header
 pub fn classify(cnt: &[u8], delta: bool, category: &str) -> Option<(PkgKind, String /* content id */)>;
-pub fn excluded(path: &std::path::Path, exclude: &[String]) -> bool; // path is an exclude entry or under one (whole components)
+pub fn excluded(path: &std::path::Path, exclude: &[String], include: &[String]) -> bool; // the most specific entry of the two covering path (whole components) decides, exclude on a tie
 pub fn still_written(paths: &[std::path::PathBuf], wait: u64) -> Option<u64>; // age in s of the youngest max(mtime, ctime) under wait; None = stable
 pub fn read_source(path: &std::path::Path) -> Option<Source>; // one path read as the scan does (pkg memo), backport None; None = not a readable game or a patch/DLC .pkg (the hidden list)
 pub fn parse_param(json: &[u8]) -> std::io::Result<(String, String, String)>; // (title_id, title_name, version); name: see below
@@ -735,7 +932,7 @@ pub fn built_at(tid: &str) -> Option<u64>;                          // .done mti
 pub fn size(tid: &str) -> u64;                                      // bytes, recursive
 pub fn du(path: &std::path::Path) -> u64;                           // file bytes, recursive; no symlink traversal
 pub fn total_size() -> u64;
-pub fn purge(keep: &[String]) -> std::io::Result<()>;               // delete caches/<TID> not in keep; empty the kept ones
+pub fn purge(keep: &[String], stop: &dyn Fn() -> bool) -> std::io::Result<bool>; // delete caches/<TID> not in keep; empty the kept ones; `stop` asked before each cache, Ok(false) = ended early
 pub fn fix_access(src: &Source);                                    // add missing read/exec bits, see Cache "Access"
 pub fn stamp_kind(tid: &str) -> Option<String>;                     // the .done "kind" (pkg|folder|installed); None without a cache
 pub fn stamp_backport(tid: &str) -> Option<String>;                 // the .done "backport"; None without a cache or backport
@@ -747,21 +944,24 @@ pub fn register_tile(port: u16);
 pub fn tile_staged() -> bool;                             // FW 12+: the tile waits for the pass's install_all
 pub fn is_registered(title_id: &str) -> bool;
 pub fn staged(title_id: &str) -> bool;                     // both staged param.json files exist (two stats; is_registered's first check)
-pub fn registered(tids: &[&str]) -> Vec<bool>;            // is_registered for many, in tids order, one app.db read (all false when unreadable)
+pub fn registered(tids: &[&str]) -> Vec<bool>;            // is_registered for many, in tids order, one cached app.db query (byte-search fallback; all false when unreadable)
 pub fn set_snd0info(title_id: &str);                      // app.db snd0info -> /user/appmeta/<TID>/snd0.at9; logs, never fails
 pub fn spawn_snd0info(title_id: &str, delay_ms: u64);    // set_snd0info on its own thread after delay_ms
 pub fn sync_snd0info_if_changed(tids: &std::collections::HashSet<String>); // one UPDATE for the non-installed titles when app.db/wal mtime or size changed
 pub fn mount(title_id: &str, app0: &std::path::Path, backport: Option<&std::path::Path>) -> std::io::Result<()>;
 pub fn drop_cache_layer(title_id: &str) -> std::io::Result<()>; // our cache nullfs off the top of /system_ex/app/<TID>, never forced (Purge of an installed title)
-pub fn mount_over_install(title_id: &str, app0: &std::path::Path) -> std::io::Result<()>; // scan::installed_pkg: our nullfs; on top of a layer of the system's (never unmounted), a stale one of ours replaced; an unreadable statfs refused
+pub fn mount_over_install(title_id: &str, app0: &std::path::Path) -> std::io::Result<()>; // scan::installed_pkg: our nullfs; on top of a layer of the system's (never unmounted), a stale one of ours replaced; a statfs error on a mount point falls back to the mount table (#145), and only an unreadable table is refused
 pub fn remount(title_id: &str, app0: &std::path::Path, backport: Option<&std::path::Path>) -> std::io::Result<()>; // moved folder: whole stack
 pub fn drop_backport(title_id: &str, app0: &std::path::Path) -> std::io::Result<()>; // remount(app0, None) when /system_ex/app/<TID> is mounted, else Ok; never MNT_FORCE
-pub fn unmount_title(tid: &str) -> std::io::Result<()>;   // every layer at /system_ex/app/<TID>, never MNT_FORCE
+pub fn unmount_title(tid: &str) -> std::io::Result<()>;   // every nullfs/unionfs layer at /system_ex/app/<TID>, never MNT_FORCE; Ok at the system's layer (/user/app), Err at a foreign top
+pub fn controlled_titles(ours: impl Fn(&str, &str, &str) -> bool) -> std::io::Result<Vec<String>>; // title ids whose /system_ex/app/<TID> top passes ours(tid, fstype, from)
+pub fn reset_duplicate_layers(ours: impl Fn(&str, &str, &str) -> bool); // start-up: doubled layers of ours (main's `ours` rules) at /system_ex/app/<TID> off, top first
+pub fn lock_stacks() -> std::sync::MutexGuard<'static, ()>; // held across a stack's unmount + mount, and by the watcher's /app0 mount
 pub fn uninstall(tid: &str) -> std::io::Result<()>;       // sceAppInstUtilAppUnInstall
 pub fn forget(tid: &str);                                 // after an auto-remove: drop the staged sce_sys/param.json so is_registered is false
 pub fn is_ours(title_id: &str) -> Result<(), std::path::PathBuf>; // Err(path) = an installed copy (installed::copy_in), or no staged param.json: never auto-remove
 
-// installed.rs (see Installed games; *_in(root, ..) variants for tests)
+// installed.rs (see Installed games; the *_in(root, ..) variants take the install root)
 pub const MARKERS: &str = "/data/krakenmount/installing";
 #[derive(Debug, Clone)]
 pub struct Game { pub title_id: String, pub title_name: String, pub version: String,
@@ -788,7 +988,7 @@ pub struct Job { pub id: String /* source path */, pub title_id: String, pub nam
   pub kind: &'static str /* game|update|patch|dlc */, pub done_bytes: u64, pub total_bytes: u64,
   pub phase: &'static str /* wait|download|install */, pub error: Option<String> /* reserved: always None, errors are in results */ }
 pub fn init(state: Arc<State>);                                     // main, after State::new; starts nothing
-pub fn enqueue(item: Item) -> Result<(), (u16, String)>;            // the job thread starts at the first call
+pub fn enqueue(item: Item) -> Result<(), (u16, String)>;            // starts the job thread when none runs
 pub fn cancel() -> bool;                                            // false when none runs
 pub fn snapshot() -> (Option<Job>, Vec<Job>, Vec<(String, String)> /* last result per id */);
 pub fn busy_tid() -> Option<String>;                                // the running fresh base install's title id
@@ -800,6 +1000,10 @@ pub fn serve_conn(conn: std::net::TcpStream, head: &str);           // a loopbac
 // main.rs (shared version compare, used by cache.rs for ampr-emu-ng identities)
 pub(crate) fn parse_version(v: &str) -> Option<(u32, u32, u32)>; // "X.Y.Z", leading "v" allowed
 pub(crate) fn newer(a: Option<&str>, b: Option<&str>) -> bool;   // a strictly newer than b; an unknown version is older than any
+// main.rs (the pushed ELF's assets: embedded in stage 2, /data/krakenmount/bundle/<name> in stage 1; None = missing, logged once per name)
+pub const BUNDLE: &str;
+pub(crate) fn bundled(name: &str) -> Option<Cow<'static, [u8]>>;
+pub(crate) fn bundled_version(name: &str) -> Option<String>; // a bundled VERSION file, trimmed
 // main.rs (GitHub release helpers, shared by the ampr-emu-ng auto-update and update.rs)
 pub(crate) struct Release { pub(crate) tag: String, pub(crate) url: String, pub(crate) size: usize }
 pub(crate) fn parse_release(body: &[u8], asset: &str) -> Result<Release, String>; // tag_name + that asset of releases/latest
@@ -811,10 +1015,19 @@ pub fn spawn_check();                                              // the start-
 pub fn holding() -> bool;                                          // an install in flight or sent < 90 s ago: no scan pass
 pub fn available() -> Option<serde_json::Value>;                   // {version, size} of the newer release, None when none
 pub fn install(version: &str, paused: &dyn Fn() -> bool, pass_idle: &dyn Fn() -> bool) -> Result<(), (u16, String)>; // download + send to elfldr; paused asked before both; Err = (HTTP status, text)
+pub fn send_to_elfldr(b: &[u8]) -> Result<(), (u16, String)>; // an ELF to 127.0.0.1:9021; 503 elfldr silent, 502 send failed (also the stage 2 handover)
+
+// shutdown.rs (see Shutdown)
+pub static STOPPING: AtomicBool; pub fn stopping() -> bool; // set by release_all (or sleeping): the scan loop stops
+pub fn sleeping() -> bool;                       // rest mode, to the end of the wake grace
+pub fn spawn(state: Arc<State>);                 // the SceSystemStateMgrInfo watch thread
+pub fn release_all(state: &State);               // title stacks, then images; also /api/quit body "shutdown"
 
 // launch.rs (titles: overlay these; running: title ids with a live session, kept by the watcher)
 pub fn watch(titles: Arc<Mutex<HashSet<String>>>, running: Arc<Mutex<HashSet<String>>>);
 pub fn backport_in_use(path: &std::path::Path) -> bool; // a backport redirect of ours reads from it
+pub fn log_rest_mode(on: bool);                  // logs the edge; the flag is shutdown::sleeping()
+pub fn prepare_sleep(timeout: Duration) -> Vec<String>; // kills USB-backed games, drops their aliases; titles left
 // launch::nsfs is private to launch (apply, has, release, plan, hide_ampr_plan, in_use)
 
 // fan.rs (/dev/icc_fan target; no thread while fan_on is false)
@@ -831,12 +1044,21 @@ pub(crate) fn safe_delete_source(src: &scan::Source, roots: &[String]) -> Result
 ```
 
 ## Web API (`src/web.rs`, port 8097, served to `src/ui.html`)
-Rest mode can close the listening socket: on an accept error the server binds port 8097 again every second.
-If a newer copy took the port meanwhile, this copy quits unless a game runs (then it keeps retrying the bind every
+Who is served is the `web_ui` setting, read once at start (a change applies at the next start; the listener is not
+swapped live). `all` binds 0.0.0.0 (default). `loopback` binds 127.0.0.1 only (the console's own browser, the tile
+and the installer's `/pkg` URL keep working; LAN hosts get a refused connection). `take_port` always asks an existing listener on
+127.0.0.1:8097 to quit before it binds (a bind error alone is not a sign of an older copy: a 0.0.0.0 and a 127.0.0.1
+listener can coexist with SO_REUSEADDR). The ShadowMount+ API on 127.0.0.1:10101 is not affected. The home-screen
+tile opens `http://127.0.0.1:8097/` (register.rs), so it works with both. A remote user who sets `loopback` locks
+themselves out: the Settings hint says so; the way back is the console's own browser (the tile).
+One thread accepts on both ports (poll on 8097 and 10101); each connection gets a short-lived thread with a 512 KiB stack.
+Rest mode can close the listening socket: on an accept error (or a poll error/hang-up with nothing to accept) the server
+binds port 8097 again every second; port 10101 waits meanwhile.
+If a newer copy took the port meanwhile (it answers on 127.0.0.1:8097, or the bind says in use), this copy quits unless a game runs (then it keeps retrying the bind every
 second). An install running or queued does not keep it: its `/pkg` URL is on port 8097, which the other copy now
 answers, and two copies would scan at once. The install fails and its marker means not installed. `/api/quit` and
 `/api/self_update` still refuse during an install (`install::active()`).
-- `GET /` ui.html (`__VERSION__` filled in); `GET /app-icon.png` the app icon (`ps5/icon0.png`);
+- `GET /` ui.html (`__VERSION__` filled in; a `ps5/build.sh` build embeds it gzipped, feature `ui-gz`, and sends `Content-Encoding: gzip` to every client, no inflate fallback); `GET /app-icon.png` the app icon (`bundle/icon0.png`, read per request; 404 when missing);
   `GET /kraken.appcache` the AppCache manifest (version + page hash; the page reloads itself on `updateready`, so a
   new build shows at once instead of on the next open). These three are `no-cache`,
   the rest `no-store`.
@@ -845,9 +1067,9 @@ answers, and two copies would scan at once. The install fails and its marker mea
   games:[{title_id, title_name, version, path, kind:"pkg"|"folder"|"installed", packing:"plain"|"zstd"|"lz4"|null (installed: null),
   drive, size, status:"pending"|"checking"|"building"|"ready"|"error"|"duplicate", error, cache_size, cache_built, backport,
   playgo: bool|null (the memoized "eboot imports PlayGo", null when unknown or `add_emulators` is off), playgo_off: bool (false while `add_emulators` is off),
-  crash: {at, process, status}|null (the last crash, from crashes.json, see Crash report),
+  crash: {at, process, status}|null (the last crash, from crashes.json, see Crash report; parsed again only when its inode, size or mtime changes),
   rebuild_queued: bool (a rebuild asked for, not started yet; the UI keeps Rebuild disabled through it and while the game is pending, checking or building),
-  registered: bool (`register::registered`: staged param.json files and the TID in app.db, one app.db read per request),
+  registered: bool (`register::registered`: staged param.json files and the TID in app.db's tbl_contentinfo, query cached while app.db's stamp holds, see Registered check),
   mounted: bool (`/system_ex/app/<TID>` is a mount point, one mount table per request), source_present: bool (the source path exists),
   overlay_off: bool (listed in `overlay_off` and a folder or installed source),
   installed: bool (the title has an installed copy: on the installed row and on the sources it beat), installed_version: that copy's version|null,
@@ -857,7 +1079,7 @@ answers, and two copies would scan at once. The install fails and its marker mea
   image: the `.exfat`/`.ffpkg`/`.ffpfs`/`.ffpfsc` file of an image game|null,
   retail: bool (only on the installed row of a retail install; 8 bytes of its app.pkg read per poll, ponytail)}],
 
-  drives:[{mount, label, kind, total, free, ejectable}], cache:{path, size, free, low_space, ampr_present}, log:[last 100 lines of the last 64 KiB]}`
+  drives:[{mount, label, kind, total, free, ejectable}], cache:{path, size (re-walked after a pass that built, registered, relinked or purged, after a game ran, else once a minute), free, low_space, ampr_present}, log:[last 100 lines of the last 64 KiB]}`
 - `GET /api/report/<TID>` -> plain text for an issue: Kraken Mount version, a firmware line to fill in,
   the game (name, title id, version, source, kind, drive, status and error; the image file of an image game), ampr-emu-ng (`/api/ampr`
   kind and version), the PlayGo stub (on, off, or not added), the last crash, and the last 40 lines of
@@ -941,6 +1163,15 @@ answers, and two copies would scan at once. The install fails and its marker mea
   (the guards of `/api/delete`: `State::work` try-lock, its title not running, not queued or installing,
   `safe_delete_source`), then the path leaves `exclude`, 204; 404 when not excluded, 409 for an unreadable path or a
   guard, 500 when the delete or the save fails. When the path is the title's registered source (`cache::stamp_source`) and the registration is ours (`register::is_ours`; a source hidden by hand stays registered), the title is unmounted first (409 when busy) and uninstalled + forgotten after the delete, as `/api/delete`; a failed delete mounts it again (without a backport layer; the scan does not remount an excluded source). The title's cache stays (Purge). The Hidden screen's Delete.
+- Files tab (`src/files.rs`; every one is reachable from the LAN, like the rest): `POST /api/files/list` (body a
+  folder, empty = the drives) -> `{path, parent, free, total, entries: [{name, path, dir, size, mtime, link, image,
+  mounted}], truncated}` (`free`/`total` null for the drives; drive rows add `total`, `free`), at most 10,000
+  entries, 403 outside the drives, 404 missing; `POST /api/files/mkdir` (body the new folder's path) 204;
+  `POST /api/files/rename` (body `{"path", "name"}`) 204, 400 a name that is not one plain name, 409 with the
+  reason, 500 when the rename fails; `POST /api/files/job` (body
+  `{"op": "copy|move|unpack|delete", "from", "to", "replace"}`, `to` empty for delete, `replace` default false)
+  204 once checked, 409 with the reason (see "Files"), 400 bad op or a non-image unpack, 500 when the job thread can't start; `GET /api/files/job` -> the last job or `null`;
+  `POST /api/files/cancel` 204, 409 when none runs.
 - `GET /api/fan` -> `{enabled, current, stock, applied, other, soc, cpu, m2, history, interval}`: `enabled` = the fan
   thread runs; `current` the live target (one GET of `/dev/icc_fan`, null when it fails); `stock` (`fan_stock`, else 91);
   `applied` what this run last wrote (null = none or restored); `other` = current != applied while applied is set;
@@ -950,9 +1181,15 @@ answers, and two copies would scan at once. The install fails and its marker mea
 - `GET /api/qr` -> `{url, svg}`: `http://<LAN IP>:8097/` (the source address of a UDP socket connected to
   192.0.2.1, `lan_ip`; nothing is sent; else the request's Host when it is a LAN IPv4) and its QR code (the `qrcode`
   crate, as ps5-dump-forge), 404 without either. Fetched each time Settings opens. Shown inside Settings > Appearance, after a separator on the right of its rows (hidden under 700px).
-- `POST /api/unhide`, body: an `exclude` path -> as `manual/add` (`manual`): off `exclude`, saved, scan woken, 204;
+- `POST /api/unhide`, body: an `exclude` path -> as `manual/add` (`manual`): off `exclude` (into `include` when a folder above it is still excluded), saved, scan woken, 204;
   404 `not hidden` when it was not excluded, 400 for a path that is not absolute UTF-8, 500 when the save fails.
 - `POST /api/unhide-all` -> `exclude` emptied in one `change_settings` save, scan woken, 204; 404 when it was empty.
+- `POST /api/files`, body: an absolute folder path, empty = the scan roots that exist -> `{path, parent, entries: [{name, path, dir, size, link, excluded, included}], truncated}`
+  (the roots: `path` and `parent` null; `storage::scan_roots`, so a root on an empty USB/extended slot is left out), a port of ps5-dump-forge's `listing::list_dir`: folders first, then by name, at most 10,000 entries, non-UTF-8 and
+  unreadable entries left out, a link listed by its own path (the one `exclude` sees), `excluded` = `scan::excluded`, `included` = the path's own `include` entry overrides an `exclude` entry above it (scanned now, skipped without it). 400 for a path that is not absolute
+  UTF-8, 404 when it does not exist, 500 for another read error. The view is Settings > Scan rules (Library & scan > Edit opens it at the main folders, ← Settings goes back): a folder's name opens it, the path above the list opens any folder on it, Up goes to `parent`, Main folders back to the roots, Browse drives (at the main folders) lists `state.drives`, Add as scan path inside a folder that is not a root, Remove scan path on each main folder row, a Scan switch before each name (on: scanned; a skipped name dimmed, "Skipped by the scan" or "Included back" under it); Circle/Backspace one folder back (to the roots from a scan root or a folder outside them, to Settings from the roots);
+  The switch calls `/api/v1/manual/add` (on) or `/api/v1/manual/remove` (off) with the entry's path.
+- `POST /api/scanpath` `{path, on}` -> 204: adds (`on`) or removes `path` (`exclude_entry`: absolute, no trailing `/`) in the effective scan paths (`scan_paths`, or `storage::all_default_roots()` when empty, so adding one path keeps the defaults, also for a drive plugged in later; ponytail: from then on the list is fixed, so a default added in a later release does not reach it), saved with `change_settings` (scan woken). Idempotent. 404 when an added path is not a folder, 409 `the last scan path` when a remove would leave no root that exists on a plugged-in drive (`root_present`), 400 for a bad body, 500 when the save fails.
 - `POST /api/backport/delete/<TID>` -> deletes the title's `backport` as the last scan recorded it (never a path
   from the request), 204. Guards of `lock_title` (404, 409 while a pass holds `State::work`, a game runs or the
   title builds); 404 `no backport`; 409 EPERM unless the path is that recorded backport, absolute without `..`,
@@ -985,8 +1222,11 @@ answers, and two copies would scan at once. The install fails and its marker mea
     answers it; SMP's size, patch and DLC fields are not sent); 404 ENOENT when the title is not in the library.
     RecompStore's installer polls it for its own tile until `installed` is true.
   - `manual/remove {path}` -> adds `path` to `exclude` (Kraken Mount sees every folder in its scan roots, so
-    removing a manual source means not seeing it); `manual/add {path}` -> takes it off `exclude`. `path` must be an
-    absolute string without control characters (400 EINVAL), stored as config.rs does (trailing `/` trimmed). Idempotent:
+    removing a manual source means not seeing it); `manual/add {path}` -> takes it off `exclude`. Both go by quer3q's
+    rule (`set_excluded`): add then puts `path` in `include` while an `exclude` entry above it still covers it, and drops
+    the `include` entries below `path` that no longer override an `exclude` entry (including a folder starts it over);
+    remove first takes it off `include`, then adds it to `exclude` only while it is still scanned (entries below stay). `path` must be an
+    absolute string without control characters or a `..` component (400 EINVAL), stored as config.rs does (trailing `/` trimmed). Idempotent:
     `{status, changed}`; a change saves the config, wakes the scan loop and logs `<path>: added to|removed from the
     excluded paths from the web API`.
   - `scan` -> wakes the scan loop, `{status}`.
@@ -1044,27 +1284,43 @@ answers, and two copies would scan at once. The install fails and its marker mea
   logged as `eject <path>: ...`.
 - `GET /icon/<TID>` icon0.png, `GET /pic/<TID>` pic0.png (or pic1.png): from the source's sce_sys, fallback
   `/user/appmeta/<TID>/`, then (pkg) from the .pkg itself via `cache::pkg_file`; 404 when none. Keyed by title id; the UI must re-request when the title id appears.
-- `GET /file/data/...` only with `debug=1`. `POST /api/quit`: loopback with an empty body (a newer copy
-  taking over) or body `shutdown` from any host (the UI's Stop button, toast "Kraken Mount stopped"); both call `fan::restore_on_stop` right before the exit (not the
+- At most 32 connections are handled at once (ports 8097 and 10101 together); a further one is closed at accept. Each socket has a 5 s read timeout (fires only when no bytes arrive; the `/pkg` Range server sets its own), so an idle client frees its thread; a request not read whole within 10 s is dropped unanswered (a client trickling bytes).
+- `GET /file/data/...` only with `debug=1`; 404 when any path component is a symlink. `POST /api/quit`: loopback with an empty body (a newer copy
+  taking over) or body `shutdown` from any host (the UI's Stop button, toast "Kraken Mount stopped"; first
+  `shutdown::release_all`: our title stacks and images are unmounted, see Shutdown; a newer copy unmounts nothing); both call `fan::restore_on_stop` right before the exit (not the
   port-taken exit of `rebind`: the newer copy owns the fan then); 409 while a game runs or an install runs or is queued, and (a newer copy only) while a scan pass holds `State::work`:
   quitting mid-build would leave a cache without `.built`; once taken, the lock is held until exit. A copy loaded by
   hand or by a payload manager during a build longer than `take_port`'s 5 s therefore exits with the port-busy toast.
 
 ## Self copy and start on open (as Dump Forge)
-`ps5/build.sh` builds twice: stage 1, then stage 2 (`--features self-copy`, env `KRAKEN_SELF_ELF`) embedding
-stage 1. The pushed stage 2 saves stage 1 to `/data/krakenmount/kraken-mount.elf` at start when the bytes differ
-(temp + fsync + rename; the last pushed wins). The tile opens the AppCache'd page; on the console's own browser
+`ps5/build.sh` first writes `target/ps5/ui.html.gz` (the page with the version filled in, `gzip -9n`; both stages
+embed it, feature `ui-gz`, env `KRAKEN_UI_GZ`), then builds twice: stage 1, then stage 2 (`--features self-copy`,
+env `KRAKEN_SELF_ELF`) embedding stage 1 and the assets (ampr-emu-ng, dlc_emu, pgo_stub with their `VERSION`s,
+`icon0.png`). Stage 1 embeds no asset: `main::bundled(name)` reads `/data/krakenmount/bundle/<name>` there (the
+embedded bytes in stage 2). A missing bundle file is logged once per name (`bundle: read <path>: <error>; push
+kraken-mount.elf again`) and that asset is skipped: the installed ampr-emu-ng stays, caches are built without the
+emulators (and the `emus` state is not compared, so a fresh fakelib keeps the ones it has), no icon is written.
+The bundled ampr-emu-ng is identified by its version, length and crc32, computed once per start.
+The pushed stage 2, before it takes the port, toasts or starts a thread: writes each asset to the bundle dir, then
+stage 1 to `/data/krakenmount/kraken-mount.elf` (each only when the size or bytes differ; temp + fsync + rename,
+0777; the last pushed wins), sends stage 1 to elfldr (127.0.0.1:9021, `update::send_to_elfldr`), logs
+`handover: ... sent to elfldr; this copy exits` and exits. Stage 1 then starts as any copy does (`take_port`).
+When a write or the send fails it logs `handover: <error>; this copy stays` and goes on as the full instance with
+its embedded assets (a failed asset write leaves the old self copy in place). The tile opens the AppCache'd page; on the console's own browser
 (127.0.0.1:8097) a failed `/api/state` makes it ask elfldr once per page load:
 `GET http://127.0.0.1:9021/data/krakenmount/kraken-mount.elf?args=serve&pipe=0&n=<nonce>`, then it keeps polling.
 Self-update (as Dump Forge): `POST /api/self_update` sends the newer release's `kraken-mount.elf` to elfldr
-(127.0.0.1:9021); that copy takes over port 8097 (`web::take_port` asks this one to quit) and, being a stage 2 build,
-saves its own stage 1 as the self copy, so the tile starts the new version. ps5-payload-manager updates it too:
+(127.0.0.1:9021); that copy, being a stage 2 build, saves its bundle and its own stage 1 as the self copy and hands over to it, and
+stage 1 takes over port 8097 (`web::take_port` asks this one to quit), so the tile starts the new version. ps5-payload-manager updates it too:
 each release carries `payloads.json` (a custom repository, `https://github.com/quer3q/kraken-mount/releases/latest/download/payloads.json`).
 - Requests are capped at 16 KiB: head too large 431, head + Content-Length too large (or overflowing) 413,
   non-numeric Content-Length 400.
 
 ## Build and check
-`cargo check --target x86_64-unknown-freebsd` (fast, host). Full payload: `ps5/build.sh` (Docker).
+`cargo check --workspace --locked --target x86_64-unknown-freebsd` (fast, host; CI runs it with `RUSTFLAGS=-Dwarnings`). The main
+crate builds only for the PS5 target, so it has no tests; the pkg crate's crypto tests run on the host:
+`cargo test -p kraken-mount-pkg --locked`. CI (`check` job) also runs `node --check` on the script of `src/ui.html`.
+Full payload: `ps5/build.sh` (Docker).
 Release (`.github/workflows/build.yml`, on a `v*` tag): checkout, the tag must equal `v` + Cargo.toml's version,
 `sha256sum -c SHA256SUMS`, then `ps5/make-payloads-json.sh kraken-mount.elf payloads.json`, and a draft release with
 `kraken-mount.elf`, `SHA256SUMS` and `payloads.json` (not in SHA256SUMS).
