@@ -78,9 +78,11 @@ pub const FAN_STOCK: u8 = 91;
 pub const FAN_MIN: u8 = 50;
 /// A fan target: FAN_MIN..=FAN_STOCK.
 pub fn fan_value(v: &str) -> Result<u8, String> {
+    const MIN: u64 = FAN_MIN as u64;
+    const MAX: u64 = FAN_STOCK as u64;
     match num(v)? {
-        n @ FAN_MIN..=FAN_STOCK => Ok(n as u8),
-        n => Err(format!("{n} not in {FAN_MIN}..={FAN_STOCK}")),
+        n @ MIN..=MAX => Ok(n as u8),
+        n => Err(format!("{n} not in {MIN}..={MAX}")),
     }
 }
 /// The LANGS table in ui.html.

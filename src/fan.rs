@@ -1,6 +1,6 @@
 //! Fan tab (DESIGN.md `fan_*`, `GET /api/fan`): the /dev/icc_fan target temperature (SMP sm_fan.c)
 //! and the SoC/CPU/M.2 temperatures. No thread while `fan_on` is false.
-use crate::config::{Settings, FAN_STOCK};
+use crate::config::{Settings, FAN_MIN, FAN_STOCK};
 use crate::web::State;
 use serde_json::{json, Value};
 use std::collections::VecDeque;
@@ -102,7 +102,7 @@ fn saved_stock() -> u8 {
     std::fs::read_to_string(STOCK_PATH)
         .ok()
         .and_then(|t| t.trim().parse().ok())
-        .filter(|t| (50..=FAN_STOCK).contains(t))
+        .filter(|t| (FAN_MIN..=FAN_STOCK).contains(t))
         .unwrap_or(FAN_STOCK)
 }
 
@@ -123,7 +123,7 @@ fn find_stock(s: &Settings) -> Option<u8> {
 /// `cur`, the target before our first write, as the stock value (recorded), unless it is one of ours.
 fn stock_of(cur: u8, s: &Settings) -> u8 {
     let ours = cur == s.fan_target || s.fan_games.iter().any(|g| g.rsplit_once('=').is_some_and(|(_, t)| t == cur.to_string()));
-    if !(50..=FAN_STOCK).contains(&cur) || (ours && cur != FAN_STOCK) {
+    if !(FAN_MIN..=FAN_STOCK).contains(&cur) || (ours && cur != FAN_STOCK) {
         return saved_stock();
     }
     if saved_stock() != cur {
@@ -135,9 +135,9 @@ fn stock_of(cur: u8, s: &Settings) -> u8 {
     cur
 }
 
-/// Writes `target` (50..91 only) and sets `applied`; false when not written.
+/// Writes `target` (FAN_MIN..FAN_STOCK only) and sets `applied`; false when not written.
 fn write(l: &mut Live, s: &Settings, target: u8, why: &str) -> bool {
-    if l.stopped || !(50..=FAN_STOCK).contains(&target) {
+    if l.stopped || !(FAN_MIN..=FAN_STOCK).contains(&target) {
         return false;
     }
     if l.stock.is_none() {
